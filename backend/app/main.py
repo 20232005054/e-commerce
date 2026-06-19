@@ -3,10 +3,13 @@ FastAPI 应用入口
 """
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.api import admin, auth, cart, coupons, favorites, orders, payments, products, reviews, user
@@ -53,6 +56,11 @@ app.include_router(payments.router)
 app.include_router(coupons.router)
 app.include_router(reviews.router)
 app.include_router(admin.router)
+
+# 静态文件（图片上传）
+uploads_path = Path(__file__).resolve().parent.parent / "uploads"
+uploads_path.mkdir(parents=True, exist_ok=True)
+app.mount("/static", StaticFiles(directory=str(uploads_path)), name="static")
 
 
 # 全局异常处理

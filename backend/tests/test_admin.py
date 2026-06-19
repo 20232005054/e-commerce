@@ -500,3 +500,45 @@ class TestKnowledge:
         res = await client.delete(f"/api/admin/knowledge/documents/{doc_id}",
                                   headers={"Authorization": f"Bearer {admin_token}"})
         assert res.json()["code"] == 0
+
+
+class TestUpload:
+    @pytest.mark.anyio
+    async def test_upload_image(self, client, admin_token):
+        """上传图片，返回 URL"""
+        import io
+        # 创建一个假的 PNG
+        fake_img = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+
+        res = await client.post("/api/admin/upload/image",
+                                files={"file": ("test.png", io.BytesIO(fake_img), "image/png")},
+                                headers={"Authorization": f"Bearer {admin_token}"})
+        body = res.json()
+        assert body["code"] == 0
+        assert body["data"]["url"].startswith("/static/images/")
+        assert body["data"]["size"] > 0
+
+    @pytest.mark.anyio
+    async def test_upload_doc_txt(self, client, admin_token):
+        """上传 txt 文档，自动创建知识文档"""
+        import io
+        fake_txt = io.BytesIO("这是文档内容。".encode("utf-8"))
+
+        res = await client.post("/api/admin/knowledge/documents/upload",
+                                files={"file": ("发货政策.txt", fake_txt, "text/plain")},
+                                headers={"Authorization": f"Bearer {admin_token}"})
+        body = res.json()
+        assert body["code"] == 0
+        assert body["data"]["title"] == "发货政策"
+        assert body["data"]["char_count"] > 0
+
+    @pytest.mark.anyio
+    async def test_upload_invalid_type(self, client, admin_token):
+        """上传不支持的文件类型被拒绝"""
+        import io
+        fake_pdf = io.BytesIO(b"fake pdf content")
+
+        res = await client.post("/api/admin/knowledge/documents/upload",
+                                files={"file": ("test.pdf", fake_pdf, "application/pdf")},
+                                headers={"Authorization": f"Bearer {admin_token}"})
+        assert res.json()["code"] == 40000

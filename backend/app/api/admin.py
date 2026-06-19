@@ -1,10 +1,16 @@
 """管理员路由（全部需管理员权限）"""
-from fastapi import APIRouter, Depends, Query
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Query, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_admin_user
 from app.models.user import User
+
+UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 from app.schemas.admin import (
     BrandCreate, BrandUpdate, CategoryCreate, CategoryUpdate,
     KnowledgeDocCreate, KnowledgeDocUpdate,
@@ -197,3 +203,63 @@ async def reindex_document(
 ):
     result = await admin_service.reindex_document(db, doc_id)
     return APIResponse(data=result, message=f"已生成 {result['chunk_count']} 个分块")
+
+
+# ---- Upload ----
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+
+
+@router.post("/upload/image")
+async def upload_image(
+    file: UploadFile = File(...),
+    admin: User = Depends(get_admin_user),
+):
+    """上传图片，返回可访问的 URL"""
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        return APIResponse(code=40000, message="仅支持 JPG/PNG/GIF/WebP 图片")
+
+    ext = (file.filename or "image.jpg").rsplit(".", 1)[-1].lower()
+    if ext not in ("jpg", "jpeg", "png", "gif", "webp"):
+        ext = "jpg"
+
+    name = f"{uuid.uuid4().hex}.{ext}"
+    img_dir = UPLOAD_DIR / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    filepath = img_dir / name
+
+    content = await file.read()
+    with open(filepath, "wb") as f:
+        f.write(content)
+
+    return APIResponse(data={
+        "url": f"/static/images/{name}",
+        "size": len(content),
+    })
+
+
+@router.post("/knowledge/documents/upload")
+async def upload_knowledge_doc(
+    file: UploadFile = File(...),
+    category_id: int = Query(None),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    """上传文档（txt/md），自动读取内容并创建知识文档"""
+    fn = (file.filename or "doc.txt").lower()
+    if not (fn.endswith(".txt") or fn.endswith(".md")):
+        return APIResponse(code=40000, message="仅支持 .txt / .md 文件")
+
+    content = (await file.read()).decode("utf-8")
+    title = (file.filename or "未命名").rsplit(".", 1)[0]
+
+    doc = await admin_service.create_knowledge_doc(db, {
+        "category_id": category_id,
+        "title": title,
+        "content": content,
+    })
+
+    return APIResponse(data={
+        "id": doc.id,
+        "title": doc.title,
+        "char_count": len(content),
+    }, message="上传成功，请调用 reindex 生成向量")
