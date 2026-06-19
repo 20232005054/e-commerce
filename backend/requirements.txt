@@ -17,6 +17,7 @@ dashscope>=1.25.23
 pgvector>=0.4.2
 python-dotenv>=1.2.2
 passlib[bcrypt]>=1.7.4
+bcrypt==4.1.3           # 5.0 与 passlib 不兼容
 PyJWT>=2.13.0
 # 测试
 pytest>=9.1.0
