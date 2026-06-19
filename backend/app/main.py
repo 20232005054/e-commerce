@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from app.api import admin, auth, cart, coupons, favorites, orders, payments, products, reviews, user
+from app.api import admin, auth, cart, chat, coupons, favorites, orders, payments, products, reviews, user
 from app.core.config import settings
 from app.core.database import async_engine
 from app.core.exceptions import AppException
@@ -56,6 +56,7 @@ app.include_router(payments.router)
 app.include_router(coupons.router)
 app.include_router(reviews.router)
 app.include_router(admin.router)
+app.include_router(chat.router)
 
 # 静态文件（图片上传）
 uploads_path = Path(__file__).resolve().parent.parent / "uploads"
