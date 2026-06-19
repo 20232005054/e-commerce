@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
@@ -34,7 +35,12 @@ async def lifespan(app: FastAPI):
     print("[OK] Resources cleaned up")
 
 
-app = FastAPI(title=settings.APP_NAME, version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title=settings.APP_NAME,
+    version="0.1.0",
+    lifespan=lifespan,
+    swagger_ui_parameters={"persistAuthorization": True},
+)
 
 # CORS
 app.add_middleware(
@@ -94,3 +100,23 @@ async def handle_general(request: Request, exc: Exception):
 @app.get("/api/health")
 async def health_check():
     return APIResponse(data={"status": "ok", "app": settings.APP_NAME, "version": "0.1.0"})
+
+
+# ---- OpenAPI BearerAuth（仅声明方案，不强制全局认证） ----
+def custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(title=settings.APP_NAME, version="0.1.0", routes=app.routes)
+    schema.setdefault("components", {})["securitySchemes"] = {
+        "BearerAuth": {
+            "type": "http",
+            "scheme": "bearer",
+            "description": "先执行 POST /api/auth/login 获取 Token，然后粘贴到此处",
+        }
+    }
+    # 不设 global security → 公开接口不受影响
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = custom_openapi
