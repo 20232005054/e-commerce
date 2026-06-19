@@ -16,3 +16,11 @@ langchain-community>=0.4.2
 dashscope>=1.25.23
 pgvector>=0.4.2
 python-dotenv>=1.2.2
+passlib[bcrypt]>=1.7.4
+PyJWT>=2.13.0
+# 测试
+pytest>=9.1.0
+pytest-asyncio>=1.4.0
+pytest-cov>=7.1.0
+pytest-watch>=4.2.0
+httpx>=0.28.0
