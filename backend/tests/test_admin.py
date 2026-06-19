@@ -305,3 +305,134 @@ class TestProductCRUD:
         # 列表不可见
         res2 = await client.get(f"/api/products/{pid}")
         assert res2.json()["code"] == 40400
+
+
+# ---- 辅助：创建已支付订单 ----
+async def _create_paid_order(client, token) -> int:
+    """走完加购→地址→下单→支付流程，返回 order_id"""
+    from app.models.product import Category, Product, ProductSku
+    engine = create_async_engine(TEST_DB, echo=False)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with factory() as session:
+            async with session.begin():
+                import random; n = random.randint(1000, 9999)
+                cat = Category(name=f"订单{n}", slug=f"order-admin-{n}", level=1, path=str(n))
+                session.add(cat); await session.flush()
+                p = Product(title=f"商品{n}", category_id=cat.id, category_name=f"订单{n}",
+                            min_price=99.0, max_price=199.0)
+                session.add(p); await session.flush()
+                sku = ProductSku(product_id=p.id, spec_desc="默认", price=99.0, stock=5)
+                session.add(sku); await session.flush()
+                sid = sku.id
+    finally:
+        await engine.dispose()
+
+    await client.post("/api/cart/items", json={"sku_id": sid, "quantity": 1},
+                      headers={"Authorization": f"Bearer {token}"})
+    cart = await client.get("/api/cart", headers={"Authorization": f"Bearer {token}"})
+    cart_id = cart.json()["data"]["items"][0]["id"]
+
+    addr = await client.post("/api/users/me/addresses", json={
+        "receiver_name":"收","receiver_phone":"13800001111",
+        "province":"a","city":"b","district":"c","detail":"d",
+    }, headers={"Authorization": f"Bearer {token}"})
+    addr_id = addr.json()["data"]["id"]
+
+    r = await client.post("/api/orders", json={
+        "address_id": addr_id, "cart_item_ids": [cart_id],
+    }, headers={"Authorization": f"Bearer {token}"})
+    oid = r.json()["data"]["order_id"]
+
+    await client.post(f"/api/orders/{oid}/pay", json={"pay_method": "mock"},
+                      headers={"Authorization": f"Bearer {token}"})
+    return oid
+
+
+class TestOrderManagement:
+    @pytest.fixture
+    async def user_token(self, client):
+        """普通用户 token（用于创建订单）"""
+        await client.post("/api/auth/register", json={
+            "username": f"ordermguser", "email": f"ordermg@test.com",
+            "password": "Abc@123456", "confirm_password": "Abc@123456",
+        })
+        r = await client.post("/api/auth/login", json={
+            "username": "ordermguser", "password": "Abc@123456",
+        })
+        return r.json()["data"]["access_token"]
+
+    @pytest.mark.anyio
+    async def test_list_all_orders(self, client, admin_token, user_token):
+        await _create_paid_order(client, user_token)
+
+        res = await client.get("/api/admin/orders",
+                               headers={"Authorization": f"Bearer {admin_token}"})
+        body = res.json()
+        assert body["code"] == 0
+        assert body["data"]["total"] >= 1
+
+    @pytest.mark.anyio
+    async def test_ship_order(self, client, admin_token, user_token):
+        oid = await _create_paid_order(client, user_token)
+
+        res = await client.put(
+            f"/api/admin/orders/{oid}/ship?carrier=顺丰&tracking_no=SF123456",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        assert res.json()["code"] == 0
+        assert res.json()["data"]["status"] == "shipped"
+
+        # 验证订单状态
+        detail = await client.get(f"/api/orders/{oid}",
+                                  headers={"Authorization": f"Bearer {user_token}"})
+        assert detail.json()["data"]["status"] == "shipped"
+
+    @pytest.mark.anyio
+    async def test_refund_order(self, client, admin_token, user_token):
+        oid = await _create_paid_order(client, user_token)
+
+        res = await client.put(f"/api/admin/orders/{oid}/refund",
+                               headers={"Authorization": f"Bearer {admin_token}"})
+        assert res.json()["code"] == 0
+        assert res.json()["data"]["status"] == "refunded"
+
+    @pytest.mark.anyio
+    async def test_cannot_ship_pending_order(self, client, admin_token, user_token):
+        """不能对未支付订单发货"""
+        # 只创建订单不支付
+        from app.models.product import Category, Product, ProductSku
+        import random; n = random.randint(1000, 9999)
+        engine = create_async_engine(TEST_DB, echo=False)
+        factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        try:
+            async with factory() as session:
+                async with session.begin():
+                    cat = Category(name=f"x{n}", slug=f"x-admin-{n}", level=1, path=str(n))
+                    session.add(cat); await session.flush()
+                    p = Product(title=f"x{n}", category_id=cat.id, category_name=f"x{n}",
+                                min_price=1, max_price=1)
+                    session.add(p); await session.flush()
+                    sku = ProductSku(product_id=p.id, spec_desc="x", price=1, stock=1)
+                    session.add(sku); await session.flush()
+                    sid = sku.id
+        finally:
+            await engine.dispose()
+
+        await client.post("/api/cart/items", json={"sku_id": sid, "quantity": 1},
+                          headers={"Authorization": f"Bearer {user_token}"})
+        cart = await client.get("/api/cart", headers={"Authorization": f"Bearer {user_token}"})
+        cart_id = cart.json()["data"]["items"][0]["id"]
+        addr = await client.post("/api/users/me/addresses", json={
+            "receiver_name":"x","receiver_phone":"13800001111",
+            "province":"a","city":"b","district":"c","detail":"d",
+        }, headers={"Authorization": f"Bearer {user_token}"})
+        r = await client.post("/api/orders", json={
+            "address_id": addr.json()["data"]["id"], "cart_item_ids": [cart_id],
+        }, headers={"Authorization": f"Bearer {user_token}"})
+        oid = r.json()["data"]["order_id"]
+
+        # 尝试发货（未支付）
+        res = await client.put(f"/api/admin/orders/{oid}/ship",
+                               headers={"Authorization": f"Bearer {admin_token}"})
+        assert res.json()["code"] == 40400

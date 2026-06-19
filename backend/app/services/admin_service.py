@@ -230,3 +230,108 @@ async def toggle_on_sale(db: AsyncSession, product_id: int) -> Product:
     db.add(product)
     await db.flush()
     return product
+
+
+# ---- Order (T3) ----
+from app.models.order import Order, OrderItem, OrderStatusLog
+from app.models.payment import Payment, Shipment
+from sqlalchemy import func
+
+
+async def list_all_orders(db: AsyncSession, status: str = "",
+                          page: int = 1, page_size: int = 20) -> tuple[list, int]:
+    conditions = [Order.deleted_at.is_(None)]
+    if status:
+        conditions.append(Order.status == status)
+
+    total_r = await db.execute(select(func.count()).select_from(Order).where(*conditions))
+    total = total_r.scalar() or 0
+
+    offset = (page - 1) * page_size
+    result = await db.execute(
+        select(Order).where(*conditions).order_by(Order.created_at.desc())
+        .offset(offset).limit(page_size)
+    )
+    orders = result.scalars().all()
+
+    items = [{
+        "id": o.id, "order_no": o.order_no, "user_id": o.user_id,
+        "status": o.status, "pay_amount": o.pay_amount,
+        "receiver_name": o.receiver_name, "created_at": str(o.created_at),
+    } for o in orders]
+
+    return items, total
+
+
+async def ship_order(db: AsyncSession, order_id: int, carrier: str = "",
+                     tracking_no: str = "") -> dict:
+    result = await db.execute(
+        select(Order).where(Order.id == order_id, Order.deleted_at.is_(None))
+    )
+    order = result.scalar_one_or_none()
+    if not order: raise NotFound("订单不存在")
+    if order.status != "paid":
+        raise NotFound("只能对已付款的订单发货")
+
+    now = datetime.now(timezone.utc)
+    order.status = "shipped"
+    order.shipped_at = now
+    db.add(order)
+
+    # 创建物流记录
+    shipment = Shipment(
+        order_id=order_id, carrier=carrier, tracking_no=tracking_no,
+        status="shipped", shipped_at=now,
+    )
+    db.add(shipment)
+
+    # 状态日志
+    db.add(OrderStatusLog(
+        order_id=order_id, from_status="paid", to_status="shipped",
+        operator="admin",
+    ))
+
+    await db.flush()
+    return {"order_id": order_id, "status": "shipped"}
+
+
+async def refund_order(db: AsyncSession, order_id: int) -> dict:
+    result = await db.execute(
+        select(Order).where(Order.id == order_id, Order.deleted_at.is_(None))
+    )
+    order = result.scalar_one_or_none()
+    if not order: raise NotFound("订单不存在")
+    if order.status not in ("paid", "shipped"):
+        raise NotFound("只能对已付款/已发货的订单退款")
+
+    now = datetime.now(timezone.utc)
+    from_status = order.status
+    order.status = "refunded"
+    db.add(order)
+
+    # 恢复库存
+    items_result = await db.execute(
+        select(OrderItem).where(OrderItem.order_id == order_id)
+    )
+    for item in items_result.scalars().all():
+        sku_r = await db.execute(select(ProductSku).where(ProductSku.id == item.sku_id))
+        sku = sku_r.scalar_one_or_none()
+        if sku:
+            sku.stock += item.quantity
+            db.add(sku)
+
+    # 更新支付状态
+    pay_r = await db.execute(select(Payment).where(Payment.order_id == order_id))
+    payment = pay_r.scalar_one_or_none()
+    if payment:
+        payment.status = "refunded"
+        db.add(payment)
+
+    # 状态日志
+    db.add(OrderStatusLog(
+        order_id=order_id, from_status=from_status, to_status="refunded",
+        operator="admin",
+    ))
+
+    await db.flush()
+    return {"order_id": order_id, "status": "refunded"}

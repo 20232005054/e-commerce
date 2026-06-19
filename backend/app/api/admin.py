@@ -1,5 +1,5 @@
 """管理员路由（全部需管理员权限）"""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -119,3 +119,38 @@ async def toggle_on_sale(
 ):
     product = await admin_service.toggle_on_sale(db, product_id)
     return APIResponse(data={"is_on_sale": product.is_on_sale})
+
+
+# ---- Order ----
+@router.get("/orders")
+async def list_all_orders(
+    status: str = Query(""),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    items, total = await admin_service.list_all_orders(db, status, page, page_size)
+    return APIResponse(data={"items": items, "total": total, "page": page, "page_size": page_size})
+
+
+@router.put("/orders/{order_id}/ship")
+async def ship_order(
+    order_id: int,
+    carrier: str = Query(""),
+    tracking_no: str = Query(""),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    result = await admin_service.ship_order(db, order_id, carrier, tracking_no)
+    return APIResponse(data=result, message="已发货")
+
+
+@router.put("/orders/{order_id}/refund")
+async def refund_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    result = await admin_service.refund_order(db, order_id)
+    return APIResponse(data=result, message="已退款")
