@@ -335,3 +335,105 @@ async def refund_order(db: AsyncSession, order_id: int) -> dict:
 
     await db.flush()
     return {"order_id": order_id, "status": "refunded"}
+
+
+# ---- Knowledge (Step B) ----
+from app.models.knowledge import KnowledgeCategory, KnowledgeDocument, KnowledgeChunk
+
+
+async def create_knowledge_doc(db: AsyncSession, data: dict) -> KnowledgeDocument:
+    doc = KnowledgeDocument(
+        category_id=data.get("category_id"),
+        title=data["title"],
+        content=data["content"],
+        source_type=data.get("source_type", "manual"),
+        status="draft",
+    )
+    db.add(doc)
+    await db.flush()
+    return doc
+
+
+async def update_knowledge_doc(db: AsyncSession, doc_id: int, data: dict) -> KnowledgeDocument:
+    result = await db.execute(
+        select(KnowledgeDocument).where(
+            KnowledgeDocument.id == doc_id, KnowledgeDocument.deleted_at.is_(None)
+        )
+    )
+    doc = result.scalar_one_or_none()
+    if not doc: raise NotFound("文档不存在")
+
+    for k, v in data.items():
+        if v is not None: setattr(doc, k, v)
+    db.add(doc)
+    await db.flush()
+    return doc
+
+
+async def delete_knowledge_doc(db: AsyncSession, doc_id: int) -> None:
+    result = await db.execute(
+        select(KnowledgeDocument).where(
+            KnowledgeDocument.id == doc_id, KnowledgeDocument.deleted_at.is_(None)
+        )
+    )
+    doc = result.scalar_one_or_none()
+    if not doc: raise NotFound("文档不存在")
+    now = datetime.now(timezone.utc)
+    doc.deleted_at = now
+
+    # 同时删除关联的分块
+    chunks_result = await db.execute(
+        select(KnowledgeChunk).where(KnowledgeChunk.document_id == doc_id)
+    )
+    for chunk in chunks_result.scalars().all():
+        await db.delete(chunk)
+
+    db.add(doc)
+    await db.flush()
+
+
+async def reindex_document(db: AsyncSession, doc_id: int) -> dict:
+    """重新分块 + 向量化 + 存入 knowledge_chunks"""
+    from app.rag.chunker import chunk_text
+    from app.rag.embedding import embed_texts
+
+    result = await db.execute(
+        select(KnowledgeDocument).where(
+            KnowledgeDocument.id == doc_id, KnowledgeDocument.deleted_at.is_(None)
+        )
+    )
+    doc = result.scalar_one_or_none()
+    if not doc: raise NotFound("文档不存在")
+
+    # 删除旧分块
+    old_chunks = await db.execute(
+        select(KnowledgeChunk).where(KnowledgeChunk.document_id == doc_id)
+    )
+    for c in old_chunks.scalars().all():
+        await db.delete(c)
+    await db.flush()
+
+    # 分块
+    texts = chunk_text(doc.content, chunk_size=500, overlap=100)
+
+    # 生成嵌入
+    embeddings = await embed_texts(texts, text_type="document")
+
+    # 存入
+    for i, (text, emb) in enumerate(zip(texts, embeddings)):
+        chunk = KnowledgeChunk(
+            document_id=doc_id,
+            chunk_index=i,
+            content=text,
+            token_count=len(text),
+            embedding=emb,
+        )
+        db.add(chunk)
+
+    # 更新文档状态
+    doc.chunk_count = len(texts)
+    doc.status = "published"
+    db.add(doc)
+    await db.flush()
+
+    return {"chunk_count": len(texts), "status": doc.status}

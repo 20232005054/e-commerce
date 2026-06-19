@@ -86,3 +86,18 @@ class ProductUpdate(BaseModel):
     images: list[ImageInput] | None = None
     skus: list[SkuInput] | None = None
     attrs: list[AttrInput] | None = None
+
+
+# ---- Knowledge Base ----
+class KnowledgeDocCreate(BaseModel):
+    category_id: int | None = None
+    title: str
+    content: str
+    source_type: str = "manual"
+
+
+class KnowledgeDocUpdate(BaseModel):
+    category_id: int | None = None
+    title: str | None = None
+    content: str | None = None
+    status: str | None = None  # "draft" | "published" | "archived"

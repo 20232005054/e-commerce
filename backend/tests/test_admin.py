@@ -436,3 +436,67 @@ class TestOrderManagement:
         res = await client.put(f"/api/admin/orders/{oid}/ship",
                                headers={"Authorization": f"Bearer {admin_token}"})
         assert res.json()["code"] == 40400
+
+
+class TestKnowledge:
+    @pytest.mark.anyio
+    async def test_create_document(self, client, admin_token):
+        res = await client.post("/api/admin/knowledge/documents", json={
+            "title": "发货政策", "content": "商品付款后 24 小时内发货。",
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        assert res.json()["code"] == 0
+        assert res.json()["data"]["title"] == "发货政策"
+
+    @pytest.mark.anyio
+    async def test_reindex(self, client, admin_token):
+        """创建文档 → reindex → 验证分块 + 可检索"""
+        # 创建
+        r = await client.post("/api/admin/knowledge/documents", json={
+            "title": "退换货政策",
+            "content": "收到商品后 7 天内可以申请退货。退货需保持商品完好。退款将在收到退货后 3-5 个工作日原路返回。" * 10,
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        doc_id = r.json()["data"]["id"]
+
+        # reindex
+        res = await client.post(f"/api/admin/knowledge/documents/{doc_id}/reindex",
+                                headers={"Authorization": f"Bearer {admin_token}"})
+        body = res.json()
+        assert body["code"] == 0
+        assert body["data"]["chunk_count"] >= 1
+        assert body["data"]["status"] == "published"
+
+        # 验证可以检索到
+        from app.rag.retriever import hybrid_search
+        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+        engine = create_async_engine(TEST_DB, echo=False)
+        factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        try:
+            async with factory() as session:
+                results = await hybrid_search(session, "退货政策", top_k=3)
+                assert len(results) >= 1
+        finally:
+            await engine.dispose()
+
+    @pytest.mark.anyio
+    async def test_update_document(self, client, admin_token):
+        r = await client.post("/api/admin/knowledge/documents", json={
+            "title": "旧标题", "content": "旧内容",
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        doc_id = r.json()["data"]["id"]
+
+        res = await client.put(f"/api/admin/knowledge/documents/{doc_id}", json={
+            "title": "新标题", "status": "published",
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        assert res.json()["data"]["title"] == "新标题"
+
+    @pytest.mark.anyio
+    async def test_delete_document(self, client, admin_token):
+        r = await client.post("/api/admin/knowledge/documents", json={
+            "title": "待删", "content": "待删内容",
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        doc_id = r.json()["data"]["id"]
+
+        res = await client.delete(f"/api/admin/knowledge/documents/{doc_id}",
+                                  headers={"Authorization": f"Bearer {admin_token}"})
+        assert res.json()["code"] == 0

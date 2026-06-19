@@ -7,6 +7,7 @@ from app.core.deps import get_admin_user
 from app.models.user import User
 from app.schemas.admin import (
     BrandCreate, BrandUpdate, CategoryCreate, CategoryUpdate,
+    KnowledgeDocCreate, KnowledgeDocUpdate,
     ProductCreate, ProductUpdate,
 )
 from app.schemas.common import APIResponse
@@ -154,3 +155,45 @@ async def refund_order(
 ):
     result = await admin_service.refund_order(db, order_id)
     return APIResponse(data=result, message="已退款")
+
+
+# ---- Knowledge ----
+@router.post("/knowledge/documents")
+async def create_knowledge_doc(
+    req: KnowledgeDocCreate,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    doc = await admin_service.create_knowledge_doc(db, req.model_dump(exclude_unset=True))
+    return APIResponse(data={"id": doc.id, "title": doc.title})
+
+
+@router.put("/knowledge/documents/{doc_id}")
+async def update_knowledge_doc(
+    doc_id: int,
+    req: KnowledgeDocUpdate,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    doc = await admin_service.update_knowledge_doc(db, doc_id, req.model_dump(exclude_unset=True))
+    return APIResponse(data={"id": doc.id, "title": doc.title})
+
+
+@router.delete("/knowledge/documents/{doc_id}")
+async def delete_knowledge_doc(
+    doc_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    await admin_service.delete_knowledge_doc(db, doc_id)
+    return APIResponse(message="已删除")
+
+
+@router.post("/knowledge/documents/{doc_id}/reindex")
+async def reindex_document(
+    doc_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    result = await admin_service.reindex_document(db, doc_id)
+    return APIResponse(data=result, message=f"已生成 {result['chunk_count']} 个分块")
