@@ -164,3 +164,144 @@ class TestBrandCRUD:
         res = await client.delete(f"/api/admin/brands/{bid}",
                                   headers={"Authorization": f"Bearer {admin_token}"})
         assert res.json()["code"] == 0
+
+
+# ---- 辅助：为商品测试准备分类+品牌 ----
+async def _seed_cat_brand(client, admin_token) -> tuple[int, int]:
+    """创建测试分类和品牌，返回 (category_id, brand_id)"""
+    c = await client.post("/api/admin/categories", json={
+        "name": "测试分类", "slug": f"prod-test-cat",
+    }, headers={"Authorization": f"Bearer {admin_token}"})
+    b = await client.post("/api/admin/brands", json={
+        "name": f"测试品牌",
+    }, headers={"Authorization": f"Bearer {admin_token}"})
+    return c.json()["data"]["id"], b.json()["data"]["id"]
+
+
+class TestProductCRUD:
+    @pytest.mark.anyio
+    async def test_create_product_with_nested(self, client, admin_token):
+        cat_id, brand_id = await _seed_cat_brand(client, admin_token)
+
+        res = await client.post("/api/admin/products", json={
+            "title": "iPhone 16 Pro",
+            "subtitle": "全新 A18 Pro",
+            "category_id": cat_id,
+            "brand_id": brand_id,
+            "main_image": "https://img.test/iphone.jpg",
+            "description": "苹果最新旗舰",
+            "images": [
+                {"image_url": "https://img.test/1.jpg", "sort_order": 0},
+                {"image_url": "https://img.test/2.jpg", "sort_order": 1},
+            ],
+            "skus": [
+                {"spec_desc": "黑色 128G", "price": 7999, "stock": 100},
+                {"spec_desc": "白色 256G", "price": 8999, "stock": 50},
+            ],
+            "attrs": [
+                {"attr_name": "屏幕尺寸", "attr_value": "6.7英寸"},
+                {"attr_name": "芯片", "attr_value": "A18 Pro"},
+            ],
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        body = res.json()
+        assert body["code"] == 0
+        pid = body["data"]["id"]
+
+        # 验证商品详情
+        detail = await client.get(f"/api/products/{pid}")
+        data = detail.json()["data"]
+        assert data["title"] == "iPhone 16 Pro"
+        assert data["category_name"] == "测试分类"
+        assert data["brand_name"] == "测试品牌"
+        assert data["min_price"] == 7999
+        assert data["max_price"] == 8999
+        assert len(data["images"]) == 2
+        assert len(data["skus"]) == 2
+        assert len(data["attrs"]) == 2
+
+    @pytest.mark.anyio
+    async def test_update_product(self, client, admin_token):
+        cat_id, brand_id = await _seed_cat_brand(client, admin_token)
+
+        # 创建
+        r = await client.post("/api/admin/products", json={
+            "title": "旧标题", "category_id": cat_id,
+            "skus": [{"spec_desc": "默认", "price": 99, "stock": 10}],
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        pid = r.json()["data"]["id"]
+
+        # 更新标题 + 换 SKU
+        res = await client.put(f"/api/admin/products/{pid}", json={
+            "title": "新标题",
+            "skus": [{"spec_desc": "新版", "price": 199, "stock": 20}],
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        assert res.json()["code"] == 0
+
+        detail = await client.get(f"/api/products/{pid}")
+        data = detail.json()["data"]
+        assert data["title"] == "新标题"
+        assert len(data["skus"]) == 1
+        assert data["skus"][0]["spec_desc"] == "新版"
+        assert data["min_price"] == 199
+
+    @pytest.mark.anyio
+    async def test_delete_product(self, client, admin_token):
+        cat_id, _ = await _seed_cat_brand(client, admin_token)
+
+        r = await client.post("/api/admin/products", json={
+            "title": "待删商品", "category_id": cat_id,
+            "skus": [{"spec_desc": "默认", "price": 99, "stock": 10}],
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        pid = r.json()["data"]["id"]
+
+        # 删除
+        res = await client.delete(f"/api/admin/products/{pid}",
+                                  headers={"Authorization": f"Bearer {admin_token}"})
+        assert res.json()["code"] == 0
+
+        # 详情返回 404
+        detail = await client.get(f"/api/products/{pid}")
+        assert detail.json()["code"] == 40400
+
+    @pytest.mark.anyio
+    async def test_toggle_on_sale(self, client, admin_token):
+        cat_id, _ = await _seed_cat_brand(client, admin_token)
+
+        r = await client.post("/api/admin/products", json={
+            "title": "上下架测试", "category_id": cat_id,
+            "skus": [{"spec_desc": "默认", "price": 99, "stock": 10}],
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        pid = r.json()["data"]["id"]
+
+        # 下架
+        res = await client.put(f"/api/admin/products/{pid}/on-sale",
+                               headers={"Authorization": f"Bearer {admin_token}"})
+        assert res.json()["data"]["is_on_sale"] is False
+
+        # 上架
+        res2 = await client.put(f"/api/admin/products/{pid}/on-sale",
+                                headers={"Authorization": f"Bearer {admin_token}"})
+        assert res2.json()["data"]["is_on_sale"] is True
+
+    @pytest.mark.anyio
+    async def test_products_not_in_public_list_after_delete(self, client, admin_token):
+        """删除后公开列表不再显示"""
+        cat_id, _ = await _seed_cat_brand(client, admin_token)
+
+        r = await client.post("/api/admin/products", json={
+            "title": "公开测试", "category_id": cat_id,
+            "skus": [{"spec_desc": "默认", "price": 99, "stock": 10}],
+        }, headers={"Authorization": f"Bearer {admin_token}"})
+        pid = r.json()["data"]["id"]
+
+        # 删除前可见
+        res1 = await client.get(f"/api/products/{pid}")
+        assert res1.json()["code"] == 0
+
+        # 删除
+        await client.delete(f"/api/admin/products/{pid}",
+                            headers={"Authorization": f"Bearer {admin_token}"})
+
+        # 列表不可见
+        res2 = await client.get(f"/api/products/{pid}")
+        assert res2.json()["code"] == 40400

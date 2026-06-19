@@ -5,7 +5,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import get_admin_user
 from app.models.user import User
-from app.schemas.admin import BrandCreate, BrandUpdate, CategoryCreate, CategoryUpdate
+from app.schemas.admin import (
+    BrandCreate, BrandUpdate, CategoryCreate, CategoryUpdate,
+    ProductCreate, ProductUpdate,
+)
 from app.schemas.common import APIResponse
 from app.services import admin_service
 
@@ -74,3 +77,45 @@ async def delete_brand(
 ):
     await admin_service.delete_brand(db, brand_id)
     return APIResponse(message="已删除")
+
+
+# ---- Product ----
+@router.post("/products")
+async def create_product(
+    req: ProductCreate,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    product = await admin_service.create_product(db, req.model_dump(exclude_unset=True))
+    return APIResponse(data={"id": product.id, "title": product.title})
+
+
+@router.put("/products/{product_id}")
+async def update_product(
+    product_id: int,
+    req: ProductUpdate,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    product = await admin_service.update_product(db, product_id, req.model_dump(exclude_unset=True))
+    return APIResponse(data={"id": product.id, "title": product.title})
+
+
+@router.delete("/products/{product_id}")
+async def delete_product(
+    product_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    await admin_service.delete_product(db, product_id)
+    return APIResponse(message="已删除")
+
+
+@router.put("/products/{product_id}/on-sale")
+async def toggle_on_sale(
+    product_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    product = await admin_service.toggle_on_sale(db, product_id)
+    return APIResponse(data={"is_on_sale": product.is_on_sale})
