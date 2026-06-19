@@ -29,6 +29,7 @@ CREATE TABLE users (
     avatar_url      VARCHAR(500),
     nickname        VARCHAR(50),
     gender          SMALLINT DEFAULT 0,         -- 0未知 1男 2女
+    role            VARCHAR(20) DEFAULT 'user',  -- "user" / "admin"
     birthday        DATE,
     status          SMALLINT DEFAULT 1,         -- 1正常 0禁用 -1注销
     last_login_at   TIMESTAMPTZ,
