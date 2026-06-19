@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.exceptions import NotAuthenticated, NotFound
+from app.core.exceptions import Forbidden, NotAuthenticated, NotFound
 from app.core.security import decode_access_token
 from app.models.user import User
 
@@ -28,4 +28,11 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if not user or user.deleted_at is not None:
         raise NotFound("用户不存在")
+    return user
+
+
+async def get_admin_user(user: User = Depends(get_current_user)) -> User:
+    """验证管理员权限"""
+    if user.role != "admin":
+        raise Forbidden("需要管理员权限")
     return user

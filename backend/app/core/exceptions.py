@@ -30,6 +30,10 @@ class NotAuthenticated(AppException):
     def __init__(self):
         super().__init__(code=40104, message="请先登录")
 
+class Forbidden(AppException):
+    def __init__(self, message: str = "权限不足"):
+        super().__init__(code=40300, message=message)
+
 class InsufficientStock(AppException):
     def __init__(self, sku_id: int | None = None):
         msg = f"SKU {sku_id} 库存不足" if sku_id else "库存不足"

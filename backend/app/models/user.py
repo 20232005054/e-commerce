@@ -21,6 +21,7 @@ class User(Base):
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500))
     nickname: Mapped[Optional[str]] = mapped_column(String(50))
     gender: Mapped[int] = mapped_column(SmallInteger, default=0)
+    role: Mapped[str] = mapped_column(String(20), default="user")  # "user" | "admin"
     status: Mapped[int] = mapped_column(SmallInteger, default=1)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
