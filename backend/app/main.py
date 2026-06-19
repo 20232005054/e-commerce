@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api import auth, cart, favorites, orders, products, user
+from app.api import auth, cart, favorites, orders, payments, products, user
 from app.core.config import settings
 from app.core.database import async_engine
 from app.core.exceptions import AppException
@@ -49,6 +49,7 @@ app.include_router(products.router)
 app.include_router(favorites.router)
 app.include_router(cart.router)
 app.include_router(orders.router)
+app.include_router(payments.router)
 
 
 # 全局异常处理
