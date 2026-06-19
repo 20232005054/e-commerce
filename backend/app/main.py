@@ -114,7 +114,9 @@ def custom_openapi():
             "description": "先执行 POST /api/auth/login 获取 Token，然后粘贴到此处",
         }
     }
-    # 不设 global security → 公开接口不受影响
+    # 全局关联 BearerAuth → Swagger 请求时自动带 Token
+    # 注意：这只影响 Swagger UI 的发请求行为，不改变服务端鉴权
+    schema["security"] = [{"BearerAuth": []}]
     app.openapi_schema = schema
     return schema
 
