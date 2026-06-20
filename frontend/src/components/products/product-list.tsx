@@ -50,7 +50,7 @@ export function ProductListInner() {
   const router = useRouter();
 
   const [keyword, setKeyword] = useState(searchParams.get("keyword") || "");
-  const [sortValue, setSortValue] = useState(searchParams.get("sort") || "created_at-desc");
+  const [sortValue, setSortValue] = useState<string>(searchParams.get("sort") || "created_at-desc");
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(Number(searchParams.get("page")) || 1);
