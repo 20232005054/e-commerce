@@ -111,7 +111,7 @@ export function ProductListInner() {
             {loading ? "搜索中..." : "搜索"}
           </Button>
         </div>
-        <Select value={sortValue} onValueChange={(v) => { setSortValue(v); setPage(1); }}>
+        <Select value={sortValue} onValueChange={(v) => { setSortValue(v ?? "created_at-desc"); setPage(1); }}>
           <SelectTrigger className="w-[180px]">
             <SelectValue placeholder="排序方式" />
           </SelectTrigger>
