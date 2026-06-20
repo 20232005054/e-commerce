@@ -1,23 +1,25 @@
-"""AI 客服路由：会话管理 + SSE 流式对话"""
+"""AI 客服路由：会话管理 + Agent Runtime Loop + SSE 流式对话"""
 import json
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
+from langchain_core.messages import HumanMessage
 
-from app.agents.graph import build_chat_graph
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.core.security import create_access_token
 from app.models.chat import ChatMessage, ChatSession
 from app.models.user import User
 from app.schemas.common import APIResponse
+from app.agents.graph import build_chat_agent
 
 router = APIRouter(prefix="/api/chat", tags=["AI客服"])
 
 
-# ---- Session ----
+# ====== Session CRUD ======
+
 @router.post("/sessions")
 async def create_session(
     context_product_id: int = Query(None),
@@ -96,7 +98,6 @@ async def delete_session(
     session = result.scalar_one_or_none()
     if not session:
         return APIResponse(code=40400, message="会话不存在")
-    # 删除关联消息
     msgs = await db.execute(select(ChatMessage).where(ChatMessage.session_id == session_id))
     for m in msgs.scalars().all():
         await db.delete(m)
@@ -105,7 +106,8 @@ async def delete_session(
     return APIResponse(message="已删除")
 
 
-# ---- SSE Message ----
+# ====== Agent Runtime Loop (SSE) ======
+
 @router.post("/sessions/{session_id}/messages")
 async def send_message(
     session_id: str,
@@ -113,7 +115,7 @@ async def send_message(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """发送消息，SSE 流式返回"""
+    """发送消息，Agent Runtime Loop + SSE 流式返回"""
     # 验证会话
     result = await db.execute(
         select(ChatSession).where(ChatSession.id == session_id,
@@ -128,161 +130,90 @@ async def send_message(
     db.add(user_msg)
     await db.flush()
 
-    # 从 token 提取（从依赖注入不好拿，这里用 get_current_user 返回的 user 信息）
-    # 重构 token 为内部使用
-    from app.core.security import create_access_token
+    # 内部 Token（Agent 调 API 用）
     internal_token = create_access_token(user.id)
 
-    # 构建 state
-    state = {
-        "messages": [{"role": "user", "content": content}],
-        "user_id": user.id,
-        "intent": "faq",
-        "intent_confidence": 0.0,
-        "retrieved_docs": [],
-        "tool_results": {},
-        "final_response": "",
-        "agent_name": "router",
-    }
+    # 构建 Agent
+    agent = build_chat_agent(db, user.id, internal_token)
 
-    # 编译 Graph（每次请求实例化，方便传 db）
-    graph = build_chat_graph()
+    # 收集流式结果
+    full_response: list[str] = []
+    tools_used: list[str] = []
+    intent = "faq"
 
     async def event_stream():
-        # Phase 1: Router
-        yield f"event: thinking\ndata: {json.dumps({'stage': 'intent', 'message': '正在分析问题...'})}\n\n"
+        nonlocal intent, full_response, tools_used
 
-        router_result = await router_node_standalone(state, db)
-        state.update(router_result)
+        # 思考中
+        yield f"event: thinking\ndata: {json.dumps({'stage': 'thinking', 'message': 'AI 正在思考...'})}\n\n"
 
-        yield f"event: thinking\ndata: {json.dumps({'stage': 'intent', 'intent': state['intent'], 'agent': state.get('agent_name', '')})}\n\n"
+        try:
+            async for event in agent.astream_events(
+                {"messages": [HumanMessage(content=content)]},
+                version="v2",
+            ):
+                kind = event["event"]
 
-        # Phase 2: Agent + RAG
-        yield f"event: retrieving\ndata: {json.dumps({'stage': 'rag', 'message': '正在检索知识库...'})}\n\n"
+                # ---- Tool Call Start ----
+                if kind == "on_tool_start":
+                    tool_name = event.get("name", "")
+                    tools_used.append(tool_name)
 
-        agent_result = await agent_node_standalone(state, db, internal_token)
-        state.update(agent_result)
+                    if tool_name == "rag_search":
+                        intent = "faq"
+                        yield f"event: retrieving\ndata: {json.dumps({'stage': 'rag', 'tool': 'rag_search', 'message': '正在搜索知识库...'})}\n\n"
+                    elif tool_name == "search_products":
+                        intent = "product_query"
+                        yield f"event: retrieving\ndata: {json.dumps({'stage': 'tool', 'tool': 'search_products', 'message': '正在搜索商品...'})}\n\n"
+                    elif tool_name == "query_user_orders":
+                        intent = "order_query"
+                        yield f"event: retrieving\ndata: {json.dumps({'stage': 'tool', 'tool': 'query_user_orders', 'message': '正在查询订单...'})}\n\n"
+                    else:
+                        yield f"event: retrieving\ndata: {json.dumps({'stage': 'tool', 'tool': tool_name})}\n\n"
 
-        # Phase 3: Synthesizer (流式)
-        yield f"event: message\ndata: {json.dumps({'stage': 'reply', 'message': '正在生成回复...'})}\n\n"
+                # ---- LLM Token Stream ----
+                elif kind == "on_chat_model_stream":
+                    chunk = event["data"]["chunk"]
+                    if hasattr(chunk, "content") and chunk.content:
+                        token = chunk.content
+                        if isinstance(token, str):
+                            full_response.append(token)
+                            yield f"event: message\ndata: {json.dumps({'token': token})}\n\n"
 
-        final = await synthesizer_node_standalone(state)
-        state.update(final)
+                # ---- Tool End ----
+                elif kind == "on_tool_end":
+                    pass  # 工具结束，等 LLM 继续
 
-        full_response = state["final_response"]
-        # 模拟流式输出
-        for i in range(0, len(full_response), 3):
-            chunk = full_response[i:i+3]
-            yield f"event: message\ndata: {json.dumps({'token': chunk})}\n\n"
+        except Exception as e:
+            full_response.append(f"[处理出错: {str(e)}]")
 
-        # Phase 4: Done
+        response_text = "".join(full_response)
+        agent_name = {
+            "search_products": "product_agent",
+            "query_user_orders": "order_agent",
+            "rag_search": "faq_agent",
+        }.get(tools_used[0] if tools_used else "", "faq_agent")
+
+        # 保存 assistant 消息
         assistant_msg = ChatMessage(
             session_id=session_id,
             role="assistant",
-            content=full_response,
-            agent_name=state.get("agent_name", "faq_agent"),
-            intent=state.get("intent", "faq"),
-            retrieved_chunks=state.get("retrieved_docs", []),
+            content=response_text,
+            agent_name=agent_name,
+            intent=intent,
+            retrieved_chunks=[],
         )
         db.add(assistant_msg)
-        session.message_count = (session.message_count or 0) + 2  # user + assistant
-        session.title = content[:50]  # 用第一条消息做标题
+        session.message_count = (session.message_count or 0) + 2
+        session.title = content[:50]
         db.add(session)
         await db.flush()
         await db.commit()
 
-        yield f"event: done\ndata: {json.dumps({'message_id': assistant_msg.id, 'agent': state.get('agent_name', 'faq_agent'), 'intent': state.get('intent', 'faq')})}\n\n"
+        yield f"event: done\ndata: {json.dumps({'message_id': assistant_msg.id, 'agent': agent_name, 'intent': intent, 'tools': tools_used})}\n\n"
 
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
-
-
-# ---- 独立的节点函数（方便传 db 和 token）----
-async def router_node_standalone(state: dict, db) -> dict:
-    from app.agents.intent_patterns import quick_match
-    last_msg = state["messages"][-1]["content"] if state["messages"] else ""
-
-    intent, confidence = quick_match(last_msg)
-    if intent and confidence >= 0.5:
-        return {"intent": intent, "intent_confidence": confidence}
-
-    from app.core.llm import chat_complete
-    prompt = f"""你是电商客服路由。分析用户问题，返回 JSON。
-用户问题: {last_msg}
-返回格式: {{"intent":"...", "confidence":0.x}}
-intent 可选: product_query | order_query | after_sales | faq"""
-    result = await chat_complete(messages=[{"role": "user", "content": prompt}], max_tokens=100)
-    try:
-        import json as _j
-        c = result["content"].strip().removeprefix("```json").removesuffix("```").strip()
-        d = _j.loads(c)
-        return {"intent": d.get("intent", "faq"), "intent_confidence": d.get("confidence", 0.5)}
-    except Exception:
-        return {"intent": "faq", "intent_confidence": 0.5}
-
-
-async def agent_node_standalone(state: dict, db, token: str) -> dict:
-    intent = state.get("intent", "faq")
-    agent_name = "faq_agent"
-    tools = {}
-    user_id = state.get("user_id", 0)
-    last_msg = state["messages"][-1]["content"] if state["messages"] else ""
-
-    if intent == "product_query":
-        agent_name = "product_agent"
-        from app.agents.tools import search_products
-        products = await search_products(last_msg)
-        tools["products"] = products
-
-    elif intent == "order_query":
-        agent_name = "order_agent"
-        from app.agents.tools import query_user_orders
-        orders = await query_user_orders(user_id, token)
-        tools["orders"] = orders
-
-    elif intent == "after_sales":
-        agent_name = "after_sales_agent"
-
-    from app.rag.retriever import hybrid_search
-    retrieved = await hybrid_search(db, last_msg, top_k=3)
-
-    return {"tool_results": tools, "retrieved_docs": retrieved, "agent_name": agent_name}
-
-
-async def synthesizer_node_standalone(state: dict) -> dict:
-    from app.core.llm import chat_complete
-    tools = state.get("tool_results", {})
-    docs = state.get("retrieved_docs", [])
-    parts = []
-
-    if docs:
-        parts.append("【知识库参考】")
-        for d in docs[:3]:
-            parts.append(f"- {d['content']}")
-
-    if tools.get("products"):
-        parts.append("\n【商品查询结果】")
-        for p in tools["products"][:5]:
-            parts.append(f"- {p['title']}, ¥{p['min_price']}-¥{p['max_price']}")
-
-    if tools.get("orders"):
-        parts.append("\n【订单查询结果】")
-        for o in tools["orders"][:5]:
-            parts.append(f"- {o['order_no']}, 状态:{o['status']}, ¥{o['pay_amount']}")
-
-    context = "\n".join(parts) if parts else "无额外上下文"
-    user_msg = state["messages"][-1]["content"]
-
-    prompt = f"""你是 AI 电商客服助手。根据上下文回答用户问题。
-
-上下文:
-{context}
-
-用户问题: {user_msg}
-
-要求: 基于上下文回答，不要编造信息。语气友好、简洁。如果上下文中没有相关信息，诚实告知。"""
-    result = await chat_complete(messages=[{"role": "user", "content": prompt}], max_tokens=500)
-    return {"final_response": result["content"]}
