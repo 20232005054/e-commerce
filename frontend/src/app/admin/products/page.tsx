@@ -1,0 +1,118 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { apiFetch } from "@/lib/api";
+
+export default function AdminProducts() {
+  const [products, setProducts] = useState<any[]>([]); const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1); const [keyword, setKw] = useState("");
+  const [form, setForm] = useState<any>({ title: "", subtitle: "", category_id: "", brand_id: "", main_image: "", description: "", is_new: false, skus: [{ spec_desc: "", price: 0, stock: 100 }] });
+  const [editing, setEditing] = useState<any>(null); const [showForm, setShowForm] = useState(false);
+
+  const fc = useCallback(async () => {
+    const p = new URLSearchParams();
+    if (keyword) p.set("keyword", keyword);
+    p.set("page", String(page)); p.set("page_size", "10");
+    const r = await apiFetch("/products?" + p.toString());
+    if (r.code === 0) { setProducts(r.data.items || []); setTotal(r.data.total || 0); }
+  }, [keyword, page]);
+  useEffect(() => { fc(); }, [fc]);
+
+  function resetForm() {
+    setForm({ title: "", subtitle: "", category_id: "", brand_id: "", main_image: "", description: "", is_new: false, skus: [{ spec_desc: "", price: 0, stock: 100 }] });
+    setEditing(null); setShowForm(false);
+  }
+  function editProduct(p: any) {
+    setForm({ title: p.title || "", subtitle: p.subtitle || "", category_id: p.category_id ? String(p.category_id) : "", brand_id: p.brand_id ? String(p.brand_id) : "", main_image: p.main_image || "", description: p.description || "", is_new: p.is_new || false, skus: [{ spec_desc: "", price: p.min_price, stock: 100 }] });
+    setEditing(p); setShowForm(true);
+  }
+
+  async function saveProduct() {
+    const body: any = {
+      title: form.title, subtitle: form.subtitle || null,
+      category_id: Number(form.category_id) || null,
+      brand_id: Number(form.brand_id) || null,
+      main_image: form.main_image || null,
+      description: form.description || null, is_new: form.is_new,
+      skus: form.skus.filter((s: any) => s.price > 0).map((s: any) => ({ spec_desc: s.spec_desc || "default", price: Number(s.price), stock: Number(s.stock) || 100 })),
+    };
+    const url = editing ? "/admin/products/" + editing.id : "/admin/products";
+    await apiFetch(url, { method: editing ? "PUT" : "POST", body: JSON.stringify(body) });
+    resetForm(); fc();
+  }
+
+  async function del(id: number) { await apiFetch("/admin/products/" + id, { method: "DELETE" }); fc(); }
+  async function toggle(pid: number) { await apiFetch("/admin/products/" + pid + "/on-sale", { method: "PUT" }); fc(); }
+
+  function addSku() { setForm({ ...form, skus: [...form.skus, { spec_desc: "", price: 0, stock: 100 }] }); }
+  function updateSku(i: number, field: string, val: any) {
+    const skus = [...form.skus]; skus[i] = { ...skus[i], [field]: val }; setForm({ ...form, skus });
+  }
+
+  return (
+    <div>
+      <h1 className="text-2xl font-bold mb-6">商品管理</h1>
+      <div className="flex gap-2 mb-4">
+        <Input placeholder="搜索" value={keyword} onChange={e => setKw(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { setPage(1); fc(); } }} className="w-48" />
+        <Button onClick={() => { setPage(1); fc(); }}>搜索</Button>
+        <Button onClick={() => { resetForm(); setShowForm(true); }} className="ml-auto">+ 创建商品</Button>
+      </div>
+
+      {showForm && (
+        <div className="border rounded-lg p-4 mb-6 bg-muted/10">
+          <h2 className="font-medium mb-3">{editing ? "编辑商品" : "创建商品"}</h2>
+          <div className="grid grid-cols-2 gap-3 text-sm">
+            <div><label className="text-xs">标题*</label><Input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></div>
+            <div><label className="text-xs">副标题</label><Input value={form.subtitle || ""} onChange={e => setForm({ ...form, subtitle: e.target.value })} /></div>
+            <div><label className="text-xs">分类ID*</label><Input value={form.category_id} onChange={e => setForm({ ...form, category_id: e.target.value })} /></div>
+            <div><label className="text-xs">品牌ID</label><Input value={form.brand_id || ""} onChange={e => setForm({ ...form, brand_id: e.target.value })} /></div>
+            <div className="col-span-2"><label className="text-xs">主图URL</label><Input value={form.main_image || ""} onChange={e => setForm({ ...form, main_image: e.target.value })} /></div>
+            <div className="col-span-2"><label className="text-xs">描述</label><Input value={form.description || ""} onChange={e => setForm({ ...form, description: e.target.value })} /></div>
+          </div>
+
+          <h3 className="text-sm font-medium mt-4 mb-2">SKU 列表</h3>
+          {form.skus.map((s: any, i: number) => (
+            <div key={i} className="flex gap-2 mb-2">
+              <Input placeholder="规格" value={s.spec_desc} onChange={e => updateSku(i, "spec_desc", e.target.value)} className="w-32 text-xs" />
+              <Input placeholder="价格" type="number" value={s.price} onChange={e => updateSku(i, "price", e.target.value)} className="w-24 text-xs" />
+              <Input placeholder="库存" type="number" value={s.stock} onChange={e => updateSku(i, "stock", e.target.value)} className="w-20 text-xs" />
+            </div>
+          ))}
+          <Button variant="outline" size="sm" onClick={addSku}>+ 添加SKU</Button>
+
+          <div className="flex gap-2 mt-4">
+            <Button onClick={saveProduct}>{editing ? "更新" : "创建"}</Button>
+            <Button variant="outline" onClick={resetForm}>取消</Button>
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-2">
+        {products.map(p => (
+          <div key={p.id} className="flex items-center gap-4 p-3 border rounded-lg text-sm">
+            <div className="w-12 h-12 bg-accent rounded flex-shrink-0 overflow-hidden">
+              {p.main_image ? <img src={p.main_image} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground">无图</div>}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="font-medium truncate">{p.title}</p>
+              <p className="text-xs text-muted-foreground">{p.category_name} | {p.min_price}-{p.max_price} | 售{p.sales_count} | {p.is_on_sale ? "上架" : "下架"}</p>
+            </div>
+            <div className="flex gap-1 flex-shrink-0">
+              <Button variant="ghost" size="sm" onClick={() => editProduct(p)}>编辑</Button>
+              <Button variant="ghost" size="sm" onClick={() => toggle(p.id)}>{p.is_on_sale ? "下架" : "上架"}</Button>
+              <Button variant="ghost" size="sm" className="text-red-500" onClick={() => del(p.id)}>删除</Button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {total > 10 && (
+        <div className="flex justify-center gap-2 mt-4">
+          <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>上一页</Button>
+          <span className="text-sm px-4">{page}/{Math.ceil(total / 10)}</span>
+          <Button variant="outline" size="sm" disabled={page >= Math.ceil(total / 10)} onClick={() => setPage(p => p + 1)}>下一页</Button>
+        </div>
+      )}
+    </div>
+  );
+}
