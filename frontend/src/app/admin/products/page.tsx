@@ -4,6 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api";
 
+const BACKEND = process.env.NEXT_PUBLIC_BACKEND_HOST || "http://localhost:8000";
+function imgUrl(p: string | null): string {
+  if (!p) return "";
+  return p.startsWith("http") ? p : BACKEND + p;
+}
+
 export default function AdminProducts() {
   const [products, setProducts] = useState<any[]>([]); const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1); const [keyword, setKw] = useState("");
@@ -92,7 +98,7 @@ export default function AdminProducts() {
         {products.map(p => (
           <div key={p.id} className="flex items-center gap-4 p-3 border rounded-lg text-sm">
             <div className="w-12 h-12 bg-accent rounded flex-shrink-0 overflow-hidden">
-              {p.main_image ? <img src={p.main_image} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground">无图</div>}
+              {p.main_image ? <img src={imgUrl(p.main_image)} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground">无图</div>}
             </div>
             <div className="flex-1 min-w-0">
               <p className="font-medium truncate">{p.title}</p>

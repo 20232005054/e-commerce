@@ -17,6 +17,12 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { apiFetch } from "@/lib/api";
 
+const BACKEND = process.env.NEXT_PUBLIC_BACKEND_HOST || "http://localhost:8000";
+function imgUrl(p: string | null): string {
+  if (!p) return "";
+  return p.startsWith("http") ? p : BACKEND + p;
+}
+
 interface ProductItem {
   id: number;
   title: string;
@@ -142,7 +148,7 @@ export function ProductListInner() {
                     <div className="aspect-square bg-accent rounded-lg mb-4 flex items-center justify-center overflow-hidden">
                       {p.main_image ? (
                         <img
-                          src={p.main_image}
+                          src={imgUrl(p.main_image)}
                           alt={p.title}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                         />
