@@ -21,6 +21,7 @@ class UserProfile(BaseModel):
     nickname: Optional[str] = None
     avatar_url: Optional[str] = None
     gender: int
+    role: str
     birthday: Optional[datetime] = None
     created_at: datetime
 
