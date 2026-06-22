@@ -1,13 +1,16 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { apiFetch } from "@/lib/api";
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 const BACKEND = process.env.NEXT_PUBLIC_BACKEND_HOST || "http://localhost:8000";
+
 function imgUrl(p: string | null): string {
   if (!p) return "";
   return p.startsWith("http") ? p : BACKEND + p;
@@ -16,15 +19,26 @@ function imgUrl(p: string | null): string {
 interface CatOption { id: number; name: string; level: number; parent_id: number | null; }
 interface BrandOption { id: number; name: string; }
 
+async function uploadImage(file: File): Promise<string> {
+  const token = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
+  const fd = new FormData(); fd.append("file", file);
+  const resp = await fetch(API_BASE + "/admin/upload/image", {
+    method: "POST", headers: token ? { Authorization: "Bearer " + token } : {}, body: fd,
+  });
+  const d = await resp.json();
+  if (d.code === 0) return d.data.url;
+  throw new Error(d.message || "Upload failed");
+}
+
 export default function AdminProducts() {
   const [products, setProducts] = useState<any[]>([]); const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1); const [keyword, setKw] = useState("");
-  const [form, setForm] = useState<any>({ title: "", subtitle: "", category_id: "", brand_id: "", main_image: "", description: "", is_new: false, skus: [{ spec_desc: "", price: 0, stock: 100 }] });
+  const [form, setForm] = useState<any>({ title: "", subtitle: "", category_id: "", brand_id: "", main_image: "", description: "", is_new: false, skus: [{ spec_desc: "", price: 0, stock: 100 }], images: [], attrs: [] });
   const [editing, setEditing] = useState<any>(null); const [showForm, setShowForm] = useState(false);
   const [cats, setCats] = useState<CatOption[]>([]);
   const [brands, setBrands] = useState<BrandOption[]>([]);
+  const [uploading, setUploading] = useState<string | null>(null); // "main" or "img-0"
 
-  // Flatten category tree to list for select
   function flatTree(arr: any[], level = 0): CatOption[] {
     return arr.flatMap((c: any) => [
       { id: c.id, name: c.name, level: c.level, parent_id: c.parent_id },
@@ -41,18 +55,24 @@ export default function AdminProducts() {
   }, [keyword, page]);
   useEffect(() => { fc(); }, [fc]);
 
-  // Load categories and brands for selects
   useEffect(() => {
     apiFetch("/categories").then(r => { if (r.code === 0) setCats(flatTree(r.data || [])); });
     apiFetch("/brands").then(r => { if (r.code === 0) setBrands(r.data || []); });
   }, []);
 
   function resetForm() {
-    setForm({ title: "", subtitle: "", category_id: "", brand_id: "", main_image: "", description: "", is_new: false, skus: [{ spec_desc: "", price: 0, stock: 100 }] });
+    setForm({ title: "", subtitle: "", category_id: "", brand_id: "", main_image: "", description: "", is_new: false, skus: [{ spec_desc: "", price: 0, stock: 100 }], images: [], attrs: [] });
     setEditing(null); setShowForm(false);
   }
   function editProduct(p: any) {
-    setForm({ title: p.title || "", subtitle: p.subtitle || "", category_id: p.category_id ? String(p.category_id) : "", brand_id: p.brand_id ? String(p.brand_id) : "", main_image: p.main_image || "", description: p.description || "", is_new: p.is_new || false, skus: [{ spec_desc: "", price: p.min_price, stock: 100 }] });
+    setForm({
+      title: p.title || "", subtitle: p.subtitle || "",
+      category_id: p.category_id ? String(p.category_id) : "",
+      brand_id: p.brand_id ? String(p.brand_id) : "",
+      main_image: p.main_image || "", description: p.description || "",
+      is_new: p.is_new || false, skus: [{ spec_desc: "", price: p.min_price, stock: 100 }],
+      images: [], attrs: [],
+    });
     setEditing(p); setShowForm(true);
   }
 
@@ -63,11 +83,36 @@ export default function AdminProducts() {
       brand_id: Number(form.brand_id) || null,
       main_image: form.main_image || null,
       description: form.description || null, is_new: form.is_new,
+      images: (form.images || []).filter((img: any) => img.image_url),
       skus: form.skus.filter((s: any) => s.price > 0).map((s: any) => ({ spec_desc: s.spec_desc || "default", price: Number(s.price), stock: Number(s.stock) || 100 })),
+      attrs: form.attrs || [],
     };
     const url = editing ? "/admin/products/" + editing.id : "/admin/products";
     await apiFetch(url, { method: editing ? "PUT" : "POST", body: JSON.stringify(body) });
     resetForm(); fc();
+  }
+
+  async function handleUpload(target: "main" | string, file: File) {
+    setUploading(target);
+    const url = await uploadImage(file);
+    if (target === "main") {
+      setForm({ ...form, main_image: url });
+    } else {
+      // target is "img-{index}"
+      const idx = Number(target.replace("img-", ""));
+      const images = [...(form.images || [])];
+      images[idx] = { ...images[idx], image_url: url };
+      setForm({ ...form, images });
+    }
+    setUploading(null);
+  }
+
+  function addImage() { setForm({ ...form, images: [...(form.images || []), { image_url: "", sort_order: 0 }] }); }
+  function removeImage(i: number) {
+    const images = [...form.images]; images.splice(i, 1); setForm({ ...form, images });
+  }
+  function updateImage(i: number, val: any) {
+    const images = [...form.images]; images[i] = { ...images[i], ...val }; setForm({ ...form, images });
   }
 
   async function del(id: number) { await apiFetch("/admin/products/" + id, { method: "DELETE" }); fc(); }
@@ -117,7 +162,49 @@ export default function AdminProducts() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="col-span-2"><label className="text-xs">主图URL</label><Input value={form.main_image || ""} onChange={e => setForm({ ...form, main_image: e.target.value })} /></div>
+
+            {/* 主图：URL + 上传 */}
+            <div className="col-span-2">
+              <label className="text-xs mb-1 block">主图</label>
+              <div className="flex gap-2">
+                <Input value={form.main_image || ""} onChange={e => setForm({ ...form, main_image: e.target.value })}
+                  placeholder="图片 URL 或上传" className="flex-1 text-xs" />
+                <input type="file" accept="image/*" className="hidden" id="main-img-upload"
+                  onChange={async e => { const f = e.target.files?.[0]; if (f) await handleUpload("main", f); }} />
+                <Button variant="outline" size="sm" disabled={uploading === "main"}
+                  onClick={() => document.getElementById("main-img-upload")?.click()}>
+                  {uploading === "main" ? "..." : "上传"}
+                </Button>
+              </div>
+              {form.main_image && (
+                <img src={imgUrl(form.main_image)} alt="" className="mt-2 w-20 h-20 object-cover rounded border" />
+              )}
+            </div>
+
+            {/* 轮播图 */}
+            <div className="col-span-2">
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs">商品轮播图</label>
+                <Button variant="ghost" size="sm" className="text-xs" onClick={addImage}>+ 添加图片</Button>
+              </div>
+              {(form.images || []).map((img: any, i: number) => (
+                <div key={i} className="flex gap-2 mb-2 items-center">
+                  <Input value={img.image_url || ""} onChange={e => updateImage(i, { image_url: e.target.value })}
+                    placeholder={`图片 ${i + 1} URL 或上传`} className="flex-1 text-xs" />
+                  <input type="file" accept="image/*" className="hidden" id={`img-upload-${i}`}
+                    onChange={async e => { const f = e.target.files?.[0]; if (f) await handleUpload(`img-${i}`, f); }} />
+                  <Button variant="outline" size="sm" disabled={uploading === `img-${i}`}
+                    onClick={() => document.getElementById(`img-upload-${i}`)?.click()}>
+                    {uploading === `img-${i}` ? "..." : "上传"}
+                  </Button>
+                  {img.image_url && (
+                    <img src={imgUrl(img.image_url)} alt="" className="w-10 h-10 object-cover rounded" />
+                  )}
+                  <Button variant="ghost" size="sm" className="text-red-500" onClick={() => removeImage(i)}>✕</Button>
+                </div>
+              ))}
+            </div>
+
             <div className="col-span-2"><label className="text-xs">描述</label><Input value={form.description || ""} onChange={e => setForm({ ...form, description: e.target.value })} /></div>
           </div>
 

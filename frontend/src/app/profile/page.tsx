@@ -13,6 +13,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { apiFetch } from "@/lib/api";
 import { getUser } from "@/lib/auth";
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+const BACKEND = process.env.NEXT_PUBLIC_BACKEND_HOST || "http://localhost:8000";
+
+function imgUrl(p: string | null): string {
+  if (!p) return "";
+  return p.startsWith("http") ? p : BACKEND + p;
+}
+
 interface Address {
   id: number;
   receiver_name: string;
@@ -44,7 +52,7 @@ export default function ProfilePage() {
 
   // Edit profile
   const [editOpen, setEditOpen] = useState(false);
-  const [editForm, setEditForm] = useState({ nickname: "", gender: 0 });
+  const [editForm, setEditForm] = useState({ nickname: "", gender: 0, avatar_url: "" });
 
   // Address dialog
   const [addrOpen, setAddrOpen] = useState(false);
@@ -139,15 +147,19 @@ export default function ProfilePage() {
         <CardContent className="p-6">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-full bg-accent flex items-center justify-center text-2xl">
-                {profile?.nickname?.[0] || user?.username?.[0] || "?"}
+              <div className="w-16 h-16 rounded-full bg-accent flex items-center justify-center text-2xl overflow-hidden">
+                {profile?.avatar_url ? (
+                  <img src={imgUrl(profile.avatar_url)} alt="" className="w-full h-full object-cover" />
+                ) : (
+                  profile?.nickname?.[0] || user?.username?.[0] || "?"
+                )}
               </div>
               <div>
                 <h2 className="text-lg font-semibold">{profile?.nickname || profile?.username}</h2>
                 <p className="text-sm text-muted-foreground">{profile?.email}</p>
               </div>
             </div>
-            <Dialog open={editOpen} onOpenChange={(o) => { setEditOpen(o); if (o) setEditForm({ nickname: profile?.nickname || "", gender: profile?.gender || 0 }); }}>
+            <Dialog open={editOpen} onOpenChange={(o) => { setEditOpen(o); if (o) setEditForm({ nickname: profile?.nickname || "", gender: profile?.gender || 0, avatar_url: profile?.avatar_url || "" }); }}>
               <DialogTrigger className="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-accent transition-colors">
                 编辑资料
               </DialogTrigger>
@@ -155,11 +167,40 @@ export default function ProfilePage() {
                 <DialogHeader><DialogTitle>编辑个人资料</DialogTitle></DialogHeader>
                 <div className="space-y-4 mt-4">
                   <div>
+                    <Label>头像</Label>
+                    <div className="flex items-center gap-3 mt-2">
+                      <div className="w-12 h-12 rounded-full bg-accent overflow-hidden">
+                        {editForm.avatar_url ? (
+                          <img src={imgUrl(editForm.avatar_url)} alt="" className="w-full h-full object-cover" />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-lg">
+                            {profile?.nickname?.[0] || user?.username?.[0] || "?"}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex-1 flex gap-2">
+                        <Input value={editForm.avatar_url || ""} placeholder="头像URL或上传"
+                          onChange={(e) => setEditForm({ ...editForm, avatar_url: e.target.value })} className="text-xs" />
+                        <input type="file" accept="image/*" className="hidden" id="avatar-upload"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0]; if (!f) return;
+                            const fd = new FormData(); fd.append("file", f);
+                            const token = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
+                            const resp = await fetch(API_BASE + "/admin/upload/image", {
+                              method: "POST", headers: token ? { Authorization: "Bearer " + token } : {}, body: fd,
+                            });
+                            const d = await resp.json();
+                            if (d.code === 0) setEditForm({ ...editForm, avatar_url: d.data.url });
+                          }} />
+                        <Button variant="outline" size="sm"
+                          onClick={() => document.getElementById("avatar-upload")?.click()}>上传</Button>
+                      </div>
+                    </div>
+                  </div>
+                  <div>
                     <Label>昵称</Label>
-                    <Input
-                      value={editForm.nickname}
-                      onChange={(e) => setEditForm({ ...editForm, nickname: e.target.value })}
-                    />
+                    <Input value={editForm.nickname}
+                      onChange={(e) => setEditForm({ ...editForm, nickname: e.target.value })} />
                   </div>
                   <div>
                     <Label>性别</Label>
@@ -169,12 +210,9 @@ export default function ProfilePage() {
                         { value: 1, label: "男" },
                         { value: 2, label: "女" },
                       ].map((opt) => (
-                        <Button
-                          key={opt.value}
-                          variant={editForm.gender === opt.value ? "default" : "outline"}
-                          size="sm"
-                          onClick={() => setEditForm({ ...editForm, gender: opt.value })}
-                        >
+                        <Button key={opt.value}
+                          variant={editForm.gender === opt.value ? "default" : "outline"} size="sm"
+                          onClick={() => setEditForm({ ...editForm, gender: opt.value })}>
                           {opt.label}
                         </Button>
                       ))}
