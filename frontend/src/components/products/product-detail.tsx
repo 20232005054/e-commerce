@@ -309,6 +309,13 @@ export function ProductDetailInner({ productId }: { productId: number }) {
             <p>分类: {product.category_name}</p>
             {product.brand_name && <p>品牌: {product.brand_name}</p>}
           </div>
+
+          {/* Chat link */}
+          <Link href={`/chat?product_id=${product.id}`}>
+            <Button variant="outline" size="sm" className="w-full">
+              🤖 咨询客服关于此商品
+            </Button>
+          </Link>
         </div>
       </div>
 

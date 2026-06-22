@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,10 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 const TOKEN_KEY = "auth_token";
 
 export default function ChatPage() {
+  const searchParams = useSearchParams();
+  const contextProductId = searchParams.get("product_id") || "";
+  const contextOrderId = searchParams.get("order_id") || "";
+
   const [sessions, setSessions] = useState<any[]>([]);
   const [activeSid, setActiveSid] = useState<string | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
@@ -59,7 +64,10 @@ export default function ChatPage() {
     setInput(""); setSending(true); setStreaming(""); setAgentStatus("");
     const token = typeof window !== "undefined" ? localStorage.getItem(TOKEN_KEY) : null;
     try {
-      const resp = await fetch(`${API_BASE}/chat/sessions/${sid}/messages?content=${encodeURIComponent(text)}`, {
+      let apiUrl = `${API_BASE}/chat/sessions/${sid}/messages?content=${encodeURIComponent(text)}`;
+      if (contextProductId) apiUrl += `&context_product_id=${contextProductId}`;
+      if (contextOrderId) apiUrl += `&context_order_id=${contextOrderId}`;
+      const resp = await fetch(apiUrl, {
         method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       const reader = resp.body?.getReader();

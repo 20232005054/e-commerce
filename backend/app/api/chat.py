@@ -112,11 +112,13 @@ async def delete_session(
 async def send_message(
     session_id: str,
     content: str = Query(...),
+    context_product_id: int | None = Query(None),
+    context_order_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """发送消息，Agent Runtime Loop + SSE 流式返回"""
-    # 验证会话
+    # 验证会话 + 更新上下文
     result = await db.execute(
         select(ChatSession).where(ChatSession.id == session_id,
                                    ChatSession.user_id == user.id)
@@ -124,6 +126,13 @@ async def send_message(
     session = result.scalar_one_or_none()
     if not session:
         return APIResponse(code=40400, message="会话不存在")
+
+    if context_product_id:
+        session.context_product_id = context_product_id
+    if context_order_id:
+        session.context_order_id = context_order_id
+    db.add(session)
+    await db.flush()
 
     # 保存用户消息
     user_msg = ChatMessage(session_id=session_id, role="user", content=content)
@@ -150,8 +159,12 @@ async def send_message(
     # 内部 Token（Agent 调 API 用）
     internal_token = create_access_token(user.id)
 
-    # 构建 Agent
-    agent = build_chat_agent(db, user.id, internal_token)
+    # 构建 Agent（注入当前浏览上下文）
+    agent = await build_chat_agent(
+        db, user.id, internal_token,
+        context_product_id=context_product_id,
+        context_order_id=context_order_id,
+    )
 
     # 收集流式结果
     full_response: list[str] = []

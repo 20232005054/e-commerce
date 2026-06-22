@@ -29,12 +29,45 @@ SYSTEM_PROMPT = """你是AI电商客服助手，名字叫"小E"，是这家AI商
 8. 如果用户问"你是谁"或"你叫什么"，介绍自己：你是小E，AI商城的智能客服助手"""
 
 
-def build_chat_agent(db: AsyncSession, user_id: int, token: str):
-    """构建带上下文的 ReAct Agent
-
-    每次请求创建一个新实例（捕获 db/token/user_id）
-    """
+async def build_chat_agent(
+    db: AsyncSession,
+    user_id: int,
+    token: str,
+    context_product_id: int | None = None,
+    context_order_id: int | None = None,
+):
+    """构建带上下文的 ReAct Agent"""
     tools = build_tools(db, user_id, token)
+
+    # 组装动态上下文
+    prompt = SYSTEM_PROMPT
+    context_parts: list[str] = []
+
+    if context_product_id:
+        from sqlalchemy import select as _s
+        from app.models.product import Product
+        r = await db.execute(_s(Product).where(Product.id == context_product_id))
+        p = r.scalar_one_or_none()
+        if p:
+            context_parts.append(
+                f"【用户正在浏览商品】{p.title} (ID:{p.id}), "
+                f"价格 ¥{p.min_price}-¥{p.max_price}, "
+                f"{p.description or ''}"
+            )
+
+    if context_order_id:
+        from sqlalchemy import select as _s2
+        from app.models.order import Order
+        r = await db.execute(_s2(Order).where(Order.id == context_order_id, Order.user_id == user_id))
+        o = r.scalar_one_or_none()
+        if o:
+            context_parts.append(
+                f"【用户正在查看订单】{o.order_no}, 状态: {o.status}, 金额 ¥{o.pay_amount}"
+            )
+
+    if context_parts:
+        prompt += "\n\n## 用户当前上下文\n" + "\n".join(context_parts)
+        prompt += "\n请结合此上下文理解用户的后续问题，用户可能省略指代（如\"这个\"、\"它\"）。"
 
     llm = ChatOpenAI(
         model=settings.DEEPSEEK_MODEL,
@@ -44,10 +77,5 @@ def build_chat_agent(db: AsyncSession, user_id: int, token: str):
         max_tokens=600,
     )
 
-    agent = create_agent(
-        model=llm,
-        tools=tools,
-        system_prompt=SYSTEM_PROMPT,
-    )
-
+    agent = create_agent(model=llm, tools=tools, system_prompt=prompt)
     return agent

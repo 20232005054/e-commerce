@@ -267,7 +267,7 @@ export default function OrderDetailPage() {
           </Button>
         )}
         {["paid", "received", "completed"].includes(order.status) && (
-          <Link href="/chat" className="flex-1">
+          <Link href={`/chat?order_id=${order.id}`} className="flex-1">
             <Button variant="outline" className="w-full">联系客服</Button>
           </Link>
         )}
