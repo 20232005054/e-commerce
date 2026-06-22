@@ -10,10 +10,10 @@ from langchain_core.messages import AIMessage, HumanMessage
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.security import create_access_token
-from app.models.chat import ChatMessage, ChatSession
+from app.models.chat import AgentExecutionLog, ChatMessage, ChatSession
 from app.models.user import User
 from app.schemas.common import APIResponse
-from app.agents.graph import build_chat_agent
+from app.agents.graph import SYSTEM_PROMPT, build_chat_agent
 
 router = APIRouter(prefix="/api/chat", tags=["AI客服"])
 
@@ -174,6 +174,17 @@ async def send_message(
     async def event_stream():
         nonlocal intent, full_response, tools_used
 
+        # 【日志】Agent 输入一览
+        print(f"\n{'='*60}")
+        print(f"[Agent] Session: {session_id}")
+        print(f"[Agent] SystemPrompt 首200字: ...{SYSTEM_PROMPT[-200:]}")
+        print(f"[Agent] 上下文注入: product_id={context_product_id}, order_id={context_order_id}")
+        print(f"[Agent] 历史消息数: {len(history_messages)}")
+        for i, m in enumerate(history_messages[-4:]):  # 只看最后4条
+            role = "USER" if isinstance(m, HumanMessage) else "AI"
+            print(f"[Agent] 历史[{i}] {role}: {m.content[:80]}")
+        print(f"{'='*60}")
+
         # 思考中
         yield f"event: thinking\ndata: {json.dumps({'stage': 'thinking', 'message': 'AI 正在思考...'})}\n\n"
 
@@ -188,6 +199,8 @@ async def send_message(
                 if kind == "on_tool_start":
                     tool_name = event.get("name", "")
                     tools_used.append(tool_name)
+                    tool_input = event.get("data", {}).get("input", {})
+                    print(f"[Agent] 🔧 调用工具: {tool_name} → 参数: {json.dumps(tool_input, ensure_ascii=False)[:200]}")
 
                     if tool_name == "rag_search":
                         intent = "faq"
@@ -212,7 +225,8 @@ async def send_message(
 
                 # ---- Tool End ----
                 elif kind == "on_tool_end":
-                    pass  # 工具结束，等 LLM 继续
+                    tool_output = event.get("data", {}).get("output", "")
+                    print(f"[Agent] ✅ 工具完成: {tool_name} → 返回: {str(tool_output)[:200]}")
 
         except Exception as e:
             full_response.append(f"[处理出错: {str(e)}]")
@@ -224,7 +238,23 @@ async def send_message(
             "rag_search": "faq_agent",
         }.get(tools_used[0] if tools_used else "", "faq_agent")
 
-        # 保存 assistant 消息
+        # 【日志】Agent 输出摘要
+        print(f"[Agent] 🎯 最终回复 ({len(response_text)} 字): {response_text[:200]}")
+        print(f"[Agent] 📊 本轮: intent={intent}, agent={agent_name}, tools={tools_used}")
+        print(f"{'='*60}\n")
+
+        # 持久化执行日志到 agent_execution_logs 表
+        exec_log = AgentExecutionLog(
+            session_id=session_id,
+            agent_name=agent_name,
+            node_name="react_agent",
+            input_state={"messages": [m.content[:100] for m in history_messages[-3:]]},
+            output_state={"response": response_text[:500], "intent": intent},
+            tool_calls=[{"name": t} for t in tools_used],
+            latency_ms=None,
+        )
+        db.add(exec_log)
+
         assistant_msg = ChatMessage(
             session_id=session_id,
             role="assistant",
