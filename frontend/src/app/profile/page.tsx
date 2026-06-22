@@ -148,8 +148,8 @@ export default function ProfilePage() {
               </div>
             </div>
             <Dialog open={editOpen} onOpenChange={(o) => { setEditOpen(o); if (o) setEditForm({ nickname: profile?.nickname || "", gender: profile?.gender || 0 }); }}>
-              <DialogTrigger asChild>
-                <Button variant="outline" size="sm">编辑资料</Button>
+              <DialogTrigger className="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-accent transition-colors">
+                编辑资料
               </DialogTrigger>
               <DialogContent>
                 <DialogHeader><DialogTitle>编辑个人资料</DialogTitle></DialogHeader>

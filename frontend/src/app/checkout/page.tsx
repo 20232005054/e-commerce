@@ -155,8 +155,8 @@ export default function CheckoutPage() {
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-lg font-medium">收货地址</h2>
           <Dialog open={newAddrOpen} onOpenChange={setNewAddrOpen}>
-            <DialogTrigger asChild>
-              <Button variant="outline" size="sm">+ 新增地址</Button>
+            <DialogTrigger className="inline-flex items-center justify-center rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-accent transition-colors">
+              + 新增地址
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
