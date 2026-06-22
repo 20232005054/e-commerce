@@ -57,6 +57,7 @@ async def get_order(
         "shipped_at": str(o.shipped_at) if o.shipped_at else None,
         "received_at": str(o.received_at) if o.received_at else None,
         "items": [{
+            "product_id": i.product_id, "sku_id": i.sku_id,
             "product_title": i.product_title, "product_image": i.product_image,
             "sku_spec": i.sku_spec, "unit_price": i.unit_price,
             "quantity": i.quantity, "total_price": i.total_price,

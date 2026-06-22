@@ -24,7 +24,7 @@ interface OrderDetail {
   user_remark: string | null;
   created_at: string;
   paid_at: string | null;
-  items: { product_title: string; product_image: string | null; sku_spec: string | null; unit_price: number; quantity: number; total_price: number }[];
+  items: { product_id: number; sku_id: number; product_title: string; product_image: string | null; sku_spec: string | null; unit_price: number; quantity: number; total_price: number }[];
   payment: { pay_no: string | null; pay_method: string; status: string; paid_at: string | null } | null;
   status_logs: { from_status: string | null; to_status: string; remark: string | null; created_at: string }[];
 }
@@ -278,6 +278,13 @@ export default function OrderDetailPage() {
             }}>
               申请退货
             </Button>
+            {order.items.map((item, i) => (
+              <Link key={i} href={`/products/${item.product_id}?review=1&order_id=${order.id}&sku_id=${item.sku_id}`} className="flex-1">
+                <Button variant="default" className="w-full" size="lg">
+                  评价 {item.product_title.slice(0, 8)}...
+                </Button>
+              </Link>
+            ))}
             <Link href={`/chat?order_id=${order.id}`} className="flex-1">
               <Button variant="outline" className="w-full">联系客服</Button>
             </Link>

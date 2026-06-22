@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -87,10 +88,53 @@ export function ProductDetailInner({ productId }: { productId: number }) {
     }
   }, [productId]);
 
+  // 评价表单
+  const [showReviewForm, setShowReviewForm] = useState(false);
+  const [reviewForm, setReviewForm] = useState({ order_id: 0, sku_id: 0, rating: 5, content: "", images: "", is_anonymous: false });
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewMsg, setReviewMsg] = useState("");
+
   useEffect(() => {
     fetchProduct();
     fetchReviews();
   }, [fetchProduct, fetchReviews]);
+
+  // 检查 URL 参数是否要打开评价表单
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("review") === "1") {
+      const oid = Number(params.get("order_id"));
+      const sid = Number(params.get("sku_id"));
+      if (oid && sid) {
+        setReviewForm(f => ({ ...f, order_id: oid, sku_id: sid }));
+        setShowReviewForm(true);
+      }
+    }
+  }, [product?.id]);
+
+  async function submitReview() {
+    if (!selectedSku) { setReviewMsg("请先选择要评价的规格"); return; }
+    setSubmittingReview(true); setReviewMsg("");
+    const images = reviewForm.images ? reviewForm.images.split(",").map(s => s.trim()).filter(Boolean) : [];
+    const res = await apiFetch(`/products/${productId}/reviews`, {
+      method: "POST",
+      body: JSON.stringify({
+        order_id: reviewForm.order_id,
+        sku_id: selectedSku.id,
+        rating: reviewForm.rating,
+        content: reviewForm.content,
+        images,
+        is_anonymous: reviewForm.is_anonymous,
+      }),
+    });
+    setSubmittingReview(false);
+    if (res.code === 0) {
+      setReviewMsg("评价成功！");
+      setTimeout(() => { setShowReviewForm(false); fetchReviews(); }, 1500);
+    } else {
+      setReviewMsg(res.message || "评价失败");
+    }
+  }
 
   // 自动轮播：每 5 秒切换到下一张图片
   useEffect(() => {
@@ -443,6 +487,54 @@ export function ProductDetailInner({ productId }: { productId: number }) {
             </div>
           ) : (
             <p className="text-muted-foreground text-sm">暂无评价</p>
+          )}
+
+          {/* 发表评价 */}
+          {!showReviewForm ? (
+            <div className="mt-6 pt-4 border-t">
+              <Button variant="outline" size="sm" onClick={() => setShowReviewForm(true)}>
+                ✍️ 发表评价
+              </Button>
+            </div>
+          ) : (
+            <div className="mt-6 pt-4 border-t">
+              <h4 className="text-sm font-medium mb-3">发表评价</h4>
+              <div className="space-y-4">
+                <div>
+                  <label className="text-xs mb-1 block">评分</label>
+                  <div className="flex gap-1">
+                    {[1, 2, 3, 4, 5].map(star => (
+                      <button key={star} onClick={() => setReviewForm({ ...reviewForm, rating: star })}
+                        className={`text-2xl ${star <= reviewForm.rating ? "text-yellow-400" : "text-muted"}`}>
+                        ★
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs mb-1 block">评价内容（选填）</label>
+                  <textarea value={reviewForm.content} onChange={e => setReviewForm({ ...reviewForm, content: e.target.value })}
+                    className="w-full border rounded-md p-2 text-sm min-h-[80px]" placeholder="写下您的使用感受..." />
+                </div>
+                <div>
+                  <label className="text-xs mb-1 block">图片URL（选填，逗号分隔）</label>
+                  <Input value={reviewForm.images || ""} onChange={e => setReviewForm({ ...reviewForm, images: e.target.value })}
+                    placeholder="https://img1.jpg, https://img2.jpg" className="text-xs" />
+                </div>
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input type="checkbox" checked={reviewForm.is_anonymous}
+                    onChange={e => setReviewForm({ ...reviewForm, is_anonymous: e.target.checked })} className="w-4 h-4" />
+                  匿名评价
+                </label>
+                {reviewMsg && <p className={`text-xs ${reviewMsg.includes("成功") ? "text-green-600" : "text-red-500"}`}>{reviewMsg}</p>}
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={submitReview} disabled={submittingReview}>
+                    {submittingReview ? "提交中..." : "提交评价"}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setShowReviewForm(false)}>取消</Button>
+                </div>
+              </div>
+            </div>
           )}
         </TabsContent>
       </Tabs>
