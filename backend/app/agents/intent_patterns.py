@@ -1,4 +1,11 @@
-"""意图关键词匹配表"""
+"""意图识别 —— 关键词匹配 + 优先级加权 + 去重排序
+
+策略:
+  A. 扩充关键词表（覆盖更多自然表达）
+  B. 优先级排序 (after_sales > order_query > product_query > faq)
+  C. faq 关键词权重降低（"怎么/如何"太泛）
+  D. 多命中时选优先级最高的意图
+"""
 
 INTENT_PATTERNS: dict[str, list[str]] = {
     "order_query": [
@@ -8,6 +15,12 @@ INTENT_PATTERNS: dict[str, list[str]] = {
         "还没发", "已发货", "到哪里了", "快递号", "单号",
         "什么时候发", "还不到", "物流信息",
         "订单状态", "查订单", "帮我查",
+        # A. 扩充
+        "我买的", "上次", "还没到", "怎么还没", "等了好久",
+        "之前买", "前几天", "前几天下单", "上次买",
+        "下了单", "买东西", "快递到哪", "什么时候能到",
+        "到货时间", "送货", "收货", "取货", "自提",
+        "还没发货", "怎么还没发", "什么时候发货",
     ],
     "product_query": [
         "多少钱", "价格", "参数", "配置", "有没有", "有货",
@@ -16,6 +29,12 @@ INTENT_PATTERNS: dict[str, list[str]] = {
         "介绍", "什么样", "怎样", "性能", "功能", "续航",
         "内存", "存储", "芯片", "屏幕", "电池", "摄像头",
         "库存", "没了", "卖完了", "有卖", "还有什么",
+        # A. 扩充
+        "和.*比", "评测", "口碑", "评价", "质量怎么样",
+        "好用吗", "值得买", "性价比", "跟.*比",
+        "耐用", "耐摔", "防水", "轻薄", "手感",
+        "哪款", "哪个品牌", "有什么牌子", "有什么型号",
+        "选购", "怎么选", "推荐一下", "有推荐",
     ],
     "after_sales": [
         "退货", "退款", "换货", "保修", "维修", "投诉",
@@ -23,26 +42,51 @@ INTENT_PATTERNS: dict[str, list[str]] = {
         "质量问题", "瑕疵", "破损", "少了", "发错",
         "退款流程", "退货流程", "多久到账", "退到哪里",
         "售后", "客服", "人工",
+        # A. 扩充
+        "太差", "垃圾", "投诉电话", "差评", "退换",
+        "打差评", "赔偿", "补偿", "投诉信", "举报",
+        "要退", "想退", "退掉", "不能退", "不给退",
+        "发少了", "少发", "错发", "收到了坏的",
+        "退款到账", "钱没退", "退钱了吗",
     ],
     "faq": [
-        "怎么", "如何", "政策", "流程", "规则", "什么时候能",
-        "多久", "支持", "可以吗", "行不行", "能不能",
-        "包邮吗", "免运费", "运费", "优惠券", "怎么用",
+        "政策", "流程", "规则",
+        "包邮吗", "免运费", "运费多少", "运费",
+        "优惠券怎么用", "怎么用优惠券", "优惠码",
+        "会员", "积分", "礼品卡", "分期", "花呗",
+        "发票", "开票", "发票抬头",
+        "营业时间", "门店", "线下", "自取",
     ],
+}
+
+# C. 优先级排序（多命中时选最高的）
+INTENT_PRIORITY = ["after_sales", "order_query", "product_query", "faq"]
+
+# C. 权重（faq 关键词太泛，降低权重避免污染）
+INTENT_WEIGHTS: dict[str, float] = {
+    "order_query": 1.0,
+    "product_query": 1.0,
+    "after_sales": 1.2,   # 售后意图通常更紧急，提权
+    "faq": 0.4,            # "怎么/如何"太泛，降权
 }
 
 
 def quick_match(message: str) -> tuple[str | None, float]:
-    """关键词快速匹配，返回 (intent, confidence)"""
-    scores: dict[str, int] = {}
+    """关键词匹配 + 加权 + 去重排序"""
+    scores: dict[str, float] = {}
     for intent, keywords in INTENT_PATTERNS.items():
         hits = sum(1 for kw in keywords if kw in message)
         if hits > 0:
-            scores[intent] = hits
+            weight = INTENT_WEIGHTS.get(intent, 1.0)
+            scores[intent] = hits * weight * 0.25  # 每个命中 0.25 基础分 × 权重
 
     if not scores:
         return None, 0.0
 
-    best = max(scores, key=lambda k: scores[k])
-    confidence = min(scores[best] * 0.25, 0.95)  # 每个命中 +0.25, 上限 0.95
-    return best, confidence
+    # D. 按优先级排序，同优先级选分数最高
+    for priority_intent in INTENT_PRIORITY:
+        if priority_intent in scores:
+            confidence = min(scores[priority_intent], 0.95)
+            return priority_intent, confidence
+
+    return None, 0.0

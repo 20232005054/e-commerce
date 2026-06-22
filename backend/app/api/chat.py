@@ -197,11 +197,24 @@ async def send_message(
     # 内部 Token（Agent 调 API 用）
     internal_token = create_access_token(user.id)
 
-    # 关键词意图匹配 → 注入路由提示给 Agent（阈值降到 0.25，只要命中就提示）
+    # 关键词意图匹配 → 注入路由提示给 Agent
     from app.agents.intent_patterns import quick_match
     intent_hint, conf = quick_match(content)
-    if not intent_hint or conf < 0.25:
-        intent_hint = None
+
+    # B. LLM 兜底分类（关键词未命中或置信度低时）
+    if not intent_hint or conf < 0.3:
+        from app.core.llm import chat_complete
+        try:
+            cls_result = await chat_complete(
+                messages=[{"role": "user", "content": f"分类用户意图，只回复一个词（order_query / product_query / after_sales / faq）：\n\n{content}"}],
+                max_tokens=10,
+            )
+            tag = cls_result["content"].strip()
+            if tag in ("order_query", "product_query", "after_sales", "faq"):
+                intent_hint = tag
+                print(f"[Agent] LLM 兜底分类: {tag} ← \"{content[:50]}\"")
+        except Exception:
+            pass  # LLM 挂了也不影响，intent_hint 保持 None
 
     # 构建 Agent（注入当前浏览上下文 + 路由提示）
     agent = await build_chat_agent(
