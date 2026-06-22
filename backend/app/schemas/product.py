@@ -36,7 +36,9 @@ class ProductListItem(BaseModel):
     main_image: Optional[str] = None
     min_price: float
     max_price: float
+    category_id: int = 0
     category_name: str
+    brand_id: Optional[int] = None
     brand_name: Optional[str] = None
     sales_count: int
     avg_rating: float

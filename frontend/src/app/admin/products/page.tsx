@@ -2,6 +2,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import { apiFetch } from "@/lib/api";
 
 const BACKEND = process.env.NEXT_PUBLIC_BACKEND_HOST || "http://localhost:8000";
@@ -10,11 +13,24 @@ function imgUrl(p: string | null): string {
   return p.startsWith("http") ? p : BACKEND + p;
 }
 
+interface CatOption { id: number; name: string; level: number; parent_id: number | null; }
+interface BrandOption { id: number; name: string; }
+
 export default function AdminProducts() {
   const [products, setProducts] = useState<any[]>([]); const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1); const [keyword, setKw] = useState("");
   const [form, setForm] = useState<any>({ title: "", subtitle: "", category_id: "", brand_id: "", main_image: "", description: "", is_new: false, skus: [{ spec_desc: "", price: 0, stock: 100 }] });
   const [editing, setEditing] = useState<any>(null); const [showForm, setShowForm] = useState(false);
+  const [cats, setCats] = useState<CatOption[]>([]);
+  const [brands, setBrands] = useState<BrandOption[]>([]);
+
+  // Flatten category tree to list for select
+  function flatTree(arr: any[], level = 0): CatOption[] {
+    return arr.flatMap((c: any) => [
+      { id: c.id, name: c.name, level: c.level, parent_id: c.parent_id },
+      ...flatTree(c.children || [], level + 1),
+    ]);
+  }
 
   const fc = useCallback(async () => {
     const p = new URLSearchParams();
@@ -24,6 +40,12 @@ export default function AdminProducts() {
     if (r.code === 0) { setProducts(r.data.items || []); setTotal(r.data.total || 0); }
   }, [keyword, page]);
   useEffect(() => { fc(); }, [fc]);
+
+  // Load categories and brands for selects
+  useEffect(() => {
+    apiFetch("/categories").then(r => { if (r.code === 0) setCats(flatTree(r.data || [])); });
+    apiFetch("/brands").then(r => { if (r.code === 0) setBrands(r.data || []); });
+  }, []);
 
   function resetForm() {
     setForm({ title: "", subtitle: "", category_id: "", brand_id: "", main_image: "", description: "", is_new: false, skus: [{ spec_desc: "", price: 0, stock: 100 }] });
@@ -71,8 +93,30 @@ export default function AdminProducts() {
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div><label className="text-xs">标题*</label><Input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></div>
             <div><label className="text-xs">副标题</label><Input value={form.subtitle || ""} onChange={e => setForm({ ...form, subtitle: e.target.value })} /></div>
-            <div><label className="text-xs">分类ID*</label><Input value={form.category_id} onChange={e => setForm({ ...form, category_id: e.target.value })} /></div>
-            <div><label className="text-xs">品牌ID</label><Input value={form.brand_id || ""} onChange={e => setForm({ ...form, brand_id: e.target.value })} /></div>
+            <div>
+              <label className="text-xs mb-1 block">分类*</label>
+              <Select value={form.category_id || "none"} onValueChange={v => setForm({ ...form, category_id: v === "none" ? "" : v })}>
+                <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="选择分类" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">请选择</SelectItem>
+                  {cats.map(c => (
+                    <SelectItem key={c.id} value={String(c.id)}>
+                      {"  ".repeat(c.level)} {c.name} {c.level === 1 ? "(一级)" : c.level === 2 ? "(二级)" : "(三级)"}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <label className="text-xs mb-1 block">品牌</label>
+              <Select value={form.brand_id || "none"} onValueChange={v => setForm({ ...form, brand_id: v === "none" ? "" : v })}>
+                <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="选择品牌" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">无品牌</SelectItem>
+                  {brands.map(b => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="col-span-2"><label className="text-xs">主图URL</label><Input value={form.main_image || ""} onChange={e => setForm({ ...form, main_image: e.target.value })} /></div>
             <div className="col-span-2"><label className="text-xs">描述</label><Input value={form.description || ""} onChange={e => setForm({ ...form, description: e.target.value })} /></div>
           </div>
