@@ -276,10 +276,19 @@ export default function AdminProducts() {
                   <Button variant="ghost" size="sm" className="text-xs" onClick={addSku}>+ 添加</Button>
                 </div>
                 {form.skus.map((s: any, i: number) => (
-                  <div key={i} className="flex gap-2 mb-2">
-                    <Input placeholder="规格名称" value={s.spec_desc} onChange={e => updateSku(i, "spec_desc", e.target.value)} className="w-32 text-xs" />
-                    <Input placeholder="价格" type="number" value={s.price} onChange={e => updateSku(i, "price", e.target.value)} className="w-24 text-xs" />
-                    <Input placeholder="库存" type="number" value={s.stock} onChange={e => updateSku(i, "stock", e.target.value)} className="w-20 text-xs" />
+                  <div key={i} className="flex gap-2 mb-2 items-end">
+                    <div>
+                      <label className="text-xs text-muted-foreground mb-0.5 block">规格名称</label>
+                      <Input value={s.spec_desc} onChange={e => updateSku(i, "spec_desc", e.target.value)} className="w-32 text-xs" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground mb-0.5 block">价格</label>
+                      <Input type="number" value={s.price} onChange={e => updateSku(i, "price", e.target.value)} className="w-24 text-xs" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground mb-0.5 block">库存</label>
+                      <Input type="number" value={s.stock} onChange={e => updateSku(i, "stock", e.target.value)} className="w-20 text-xs" />
+                    </div>
                     {form.skus.length > 1 && (
                       <Button variant="ghost" size="sm" className="text-red-500"
                         onClick={() => { const skus = [...form.skus]; skus.splice(i, 1); setForm({ ...form, skus }); }}>
