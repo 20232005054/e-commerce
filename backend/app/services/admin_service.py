@@ -394,8 +394,11 @@ async def delete_knowledge_doc(db: AsyncSession, doc_id: int) -> None:
 
 async def reindex_document(db: AsyncSession, doc_id: int) -> dict:
     """重新分块 + 向量化 + 存入 knowledge_chunks"""
+    import time
     from app.rag.chunker import chunk_text
     from app.rag.embedding import embed_texts
+
+    t_total = time.time()
 
     result = await db.execute(
         select(KnowledgeDocument).where(
@@ -404,23 +407,32 @@ async def reindex_document(db: AsyncSession, doc_id: int) -> dict:
     )
     doc = result.scalar_one_or_none()
     if not doc: raise NotFound("文档不存在")
+    print(f"\n[Reindex] 开始处理: \"{doc.title}\" ({len(doc.content)} 字)")
 
     # 删除旧分块
     old_chunks = await db.execute(
         select(KnowledgeChunk).where(KnowledgeChunk.document_id == doc_id)
     )
+    old_cnt = 0
     for c in old_chunks.scalars().all():
         await db.delete(c)
+        old_cnt += 1
     await db.flush()
+    if old_cnt > 0:
+        print(f"[Reindex] 清理旧分块: {old_cnt} 条")
 
     # 语义分块（标题层级 + QA配对 + 边界感知）
+    t_chunk = time.time()
     chunk_data = chunk_text(doc.content)
-
-    # 提取纯文本用于嵌入（带上下文前缀）
     texts = [c["text"] for c in chunk_data]
+    qa_cnt = sum(1 for c in chunk_data if c["metadata"].get("type") == "qa")
+    avg_len = sum(len(t) for t in texts) // max(len(texts), 1)
+    print(f"[Reindex] 分块完成: {len(texts)} chunks (QA:{qa_cnt}), 均{avg_len}字, {time.time()-t_chunk:.1f}s")
 
     # 生成嵌入
+    t_emb = time.time()
     embeddings = await embed_texts(texts, text_type="document")
+    print(f"[Reindex] 嵌入完成: {len(embeddings)} 个 {len(embeddings[0])}d 向量, {time.time()-t_emb:.1f}s")
 
     # 存入
     for i, (cd, emb) in enumerate(zip(chunk_data, embeddings)):
@@ -430,7 +442,7 @@ async def reindex_document(db: AsyncSession, doc_id: int) -> dict:
             content=cd["text"],
             token_count=len(cd["text"]),
             embedding=emb,
-            metadata=cd["metadata"],  # 存入元数据（章节/类型/问题/是否有答案）
+            metadata=cd["metadata"],
         )
         db.add(chunk)
 
@@ -440,6 +452,7 @@ async def reindex_document(db: AsyncSession, doc_id: int) -> dict:
     db.add(doc)
     await db.flush()
 
+    print(f"[Reindex] 完成: {doc.chunk_count} chunks, 总耗时 {time.time()-t_total:.1f}s\n")
     return {"chunk_count": len(texts), "status": doc.status}
 
 
