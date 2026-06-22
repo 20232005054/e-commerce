@@ -197,11 +197,18 @@ async def send_message(
     # 内部 Token（Agent 调 API 用）
     internal_token = create_access_token(user.id)
 
-    # 构建 Agent（注入当前浏览上下文）
+    # 关键词意图匹配 → 注入路由提示给 Agent（阈值降到 0.25，只要命中就提示）
+    from app.agents.intent_patterns import quick_match
+    intent_hint, conf = quick_match(content)
+    if not intent_hint or conf < 0.25:
+        intent_hint = None
+
+    # 构建 Agent（注入当前浏览上下文 + 路由提示）
     agent = await build_chat_agent(
         db, user.id, internal_token,
         context_product_id=context_product_id,
         context_order_id=context_order_id,
+        intent_hint=intent_hint,
     )
 
     # 收集流式结果

@@ -52,12 +52,23 @@ async def build_chat_agent(
     token: str,
     context_product_id: int | None = None,
     context_order_id: int | None = None,
+    intent_hint: str | None = None,
 ):
     """构建带上下文的 ReAct Agent"""
     tools = build_tools(db, user_id, token)
 
     # 组装动态上下文
     prompt = SYSTEM_PROMPT
+
+    # 关键词意图匹配 → 注入强路由提示
+    if intent_hint:
+        hint_map = {
+            "order_query": "\n\n## 本轮路由提示\n用户大概率在查询订单。请直接调用 query_user_orders 工具，不要凭记忆回答。",
+            "product_query": "\n\n## 本轮路由提示\n用户大概率在咨询商品。请调用 search_products 或 get_product_detail 工具获取真实数据。",
+            "after_sales": "\n\n## 本轮路由提示\n用户大概率在咨询售后问题。请调用 rag_search 工具搜索退换货/售后政策。",
+            "faq": "\n\n## 本轮路由提示\n用户可能在问FAQ。请优先调用 rag_search 工具搜索知识库。",
+        }
+        prompt += hint_map.get(intent_hint, "")
     context_parts: list[str] = []
 
     if context_product_id:
