@@ -20,6 +20,31 @@ async def get_categories(db: AsyncSession = Depends(get_db)):
     return APIResponse(data=tree)
 
 
+@router.get("/categories/{slug}")
+async def get_category_by_slug(slug: str, db: AsyncSession = Depends(get_db)):
+    """分类详情 + 推荐商品"""
+    from sqlalchemy import select
+    from app.models.product import Category
+    result = await db.execute(
+        select(Category).where(Category.slug == slug, Category.deleted_at.is_(None))
+    )
+    cat = result.scalar_one_or_none()
+    if not cat:
+        return APIResponse(code=40400, message="分类不存在")
+
+    # 获取该类下的商品
+    q = ProductQuery(category=cat.name, page_size=10)
+    products, total = await product_service.list_products(db, q)
+
+    return APIResponse(data={
+        "id": cat.id, "name": cat.name, "slug": cat.slug,
+        "level": cat.level, "parent_id": cat.parent_id,
+        "icon_url": cat.icon_url,
+        "products": [ProductListItem.model_validate(p).model_dump() for p in products],
+        "total": total,
+    })
+
+
 # ---- Brand ----
 @router.get("/brands")
 async def get_brands(db: AsyncSession = Depends(get_db)):
@@ -50,6 +75,30 @@ async def list_products(
     products, total = await product_service.list_products(db, q)
     items = [ProductListItem.model_validate(p).model_dump() for p in products]
     return APIResponse(data={"items": items, "total": total, "page": page, "page_size": page_size})
+
+
+@router.get("/products/hot")
+async def get_hot_products(
+    page_size: int = Query(10, ge=1, le=20),
+    db: AsyncSession = Depends(get_db),
+):
+    """热销商品 Top N（按销量降序）"""
+    q = ProductQuery(sort="sales_count", order="desc", page=1, page_size=page_size)
+    products, _ = await product_service.list_products(db, q)
+    items = [ProductListItem.model_validate(p).model_dump() for p in products]
+    return APIResponse(data=items)
+
+
+@router.get("/products/new")
+async def get_new_products(
+    page_size: int = Query(10, ge=1, le=20),
+    db: AsyncSession = Depends(get_db),
+):
+    """新品推荐"""
+    q = ProductQuery(is_new=True, sort="created_at", order="desc", page=1, page_size=page_size)
+    products, _ = await product_service.list_products(db, q)
+    items = [ProductListItem.model_validate(p).model_dump() for p in products]
+    return APIResponse(data=items)
 
 
 @router.get("/products/{product_id}")
