@@ -147,7 +147,7 @@ export default function ProfilePage() {
         <CardContent className="p-6">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-full bg-accent flex items-center justify-center text-2xl overflow-hidden">
+              <div className="w-35 h-35 rounded-full bg-accent flex items-center justify-center text-3xl overflow-hidden">
                 {profile?.avatar_url ? (
                   <img src={imgUrl(profile.avatar_url)} alt="" className="w-full h-full object-cover" />
                 ) : (

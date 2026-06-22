@@ -7,6 +7,12 @@ import { Button } from "@/components/ui/button";
 import { clearAuth, getUser, isLoggedIn, type UserInfo } from "@/lib/auth";
 import { apiFetch } from "@/lib/api";
 
+const BACKEND = process.env.NEXT_PUBLIC_BACKEND_HOST || "http://localhost:8000";
+function imgUrl(p: string | null): string {
+  if (!p) return "";
+  return p.startsWith("http") ? p : BACKEND + p;
+}
+
 interface CatNode {
   id: number; name: string; slug: string; children: CatNode[];
 }
@@ -90,7 +96,18 @@ export function MainNav() {
           {!mounted ? <div className="w-16 h-8" /> : user ? (
             <div className="flex items-center gap-2">
               {isAdmin && <Link href="/admin"><Button variant="outline" size="sm" className="text-xs">管理后台</Button></Link>}
-              <Link href="/profile" className="text-sm hover:text-primary transition-colors">{user.nickname || user.username}</Link>
+              <Link href="/profile" className="flex items-center gap-2 text-sm hover:text-primary transition-colors">
+                <div className="w-7 h-7 rounded-full bg-accent overflow-hidden">
+                  {user.avatar_url ? (
+                    <img src={imgUrl(user.avatar_url)} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-xs">
+                      {(user.nickname || user.username)[0]}
+                    </div>
+                  )}
+                </div>
+                {user.nickname || user.username}
+              </Link>
               <Button variant="ghost" size="sm" onClick={handleLogout}>退出</Button>
             </div>
           ) : (
