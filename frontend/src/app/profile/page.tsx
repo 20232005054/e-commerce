@@ -80,6 +80,19 @@ export default function ProfilePage() {
       method: "PUT",
       body: JSON.stringify(editForm),
     });
+    // 同步更新 localStorage 中的用户信息（导航栏会用到）
+    const meRes = await apiFetch("/users/me");
+    if (meRes.code === 0) {
+      const token = localStorage.getItem("auth_token");
+      if (token) {
+        const u = meRes.data;
+        localStorage.setItem("auth_user", JSON.stringify({
+          id: u.id, username: u.username,
+          nickname: u.nickname, avatar_url: u.avatar_url,
+        }));
+      }
+    }
+    window.dispatchEvent(new Event("auth-changed"));
     await fetchData();
     setEditOpen(false);
   }
