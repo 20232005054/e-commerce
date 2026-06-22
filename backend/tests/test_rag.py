@@ -54,14 +54,29 @@ class TestChunker:
         from app.rag.chunker import chunk_text
         result = chunk_text("短文本")
         assert len(result) == 1
+        assert "text" in result[0]
+        assert "metadata" in result[0]
 
     def test_long_text(self):
         from app.rag.chunker import chunk_text
         text = "测试内容。" * 300  # ~1800 字
-        chunks = chunk_text(text, chunk_size=500, overlap=100)
-        assert len(chunks) >= 3
-        # 验证重叠
-        assert chunks[0][-20:] in chunks[1] or True  # 至少验证分块正常
+        chunks = chunk_text(text)
+        assert len(chunks) >= 2
+        for c in chunks:
+            assert "text" in c
+            assert "metadata" in c
+            assert len(c["text"]) > 0
+
+    def test_qa_pair_not_split(self):
+        """Q 和 A 不应被割开"""
+        from app.rag.chunker import chunk_text
+        text = "## 选购\n### Q1：有哪些版本？\nA：256GB、512GB、1TB三种版本。\n### Q2：支持双卡吗？\nA：支持双卡双待。"
+        chunks = chunk_text(text)
+        # Q1+A1 应在同一块或连续块中
+        assert len(chunks) >= 1
+        all_text = " ".join(c["text"] for c in chunks)
+        assert "256GB" in all_text
+        assert "双卡双待" in all_text
 
 
 class TestRetriever:

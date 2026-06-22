@@ -413,20 +413,24 @@ async def reindex_document(db: AsyncSession, doc_id: int) -> dict:
         await db.delete(c)
     await db.flush()
 
-    # 分块
-    texts = chunk_text(doc.content, chunk_size=500, overlap=100)
+    # 语义分块（标题层级 + QA配对 + 边界感知）
+    chunk_data = chunk_text(doc.content)
+
+    # 提取纯文本用于嵌入（带上下文前缀）
+    texts = [c["text"] for c in chunk_data]
 
     # 生成嵌入
     embeddings = await embed_texts(texts, text_type="document")
 
     # 存入
-    for i, (text, emb) in enumerate(zip(texts, embeddings)):
+    for i, (cd, emb) in enumerate(zip(chunk_data, embeddings)):
         chunk = KnowledgeChunk(
             document_id=doc_id,
             chunk_index=i,
-            content=text,
-            token_count=len(text),
+            content=cd["text"],
+            token_count=len(cd["text"]),
             embedding=emb,
+            metadata=cd["metadata"],  # 存入元数据（章节/类型/问题/是否有答案）
         )
         db.add(chunk)
 
