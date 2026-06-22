@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -130,6 +130,23 @@ async def send_message(
     db.add(user_msg)
     await db.flush()
 
+    # 查询历史消息（近 20 条），构建多轮对话上下文
+    history_result = await db.execute(
+        select(ChatMessage)
+        .where(ChatMessage.session_id == session_id)
+        .order_by(ChatMessage.created_at.desc())
+        .limit(20)
+    )
+    history = list(history_result.scalars().all())
+    history.reverse()  # 按时间正序
+
+    history_messages = []
+    for m in history:
+        if m.role == "user":
+            history_messages.append(HumanMessage(content=m.content))
+        elif m.role == "assistant":
+            history_messages.append(AIMessage(content=m.content))
+
     # 内部 Token（Agent 调 API 用）
     internal_token = create_access_token(user.id)
 
@@ -149,7 +166,7 @@ async def send_message(
 
         try:
             async for event in agent.astream_events(
-                {"messages": [HumanMessage(content=content)]},
+                {"messages": [*history_messages]},
                 version="v2",
             ):
                 kind = event["event"]
