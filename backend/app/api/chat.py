@@ -144,6 +144,51 @@ async def transfer_session(
     return APIResponse(message="已转接人工客服，请描述您的问题，我们会尽快处理")
 
 
+# ====== 强制预调工具 ======
+
+async def _force_call_tool(intent: str, db: AsyncSession, user_id: int, token: str, query: str) -> str | None:
+    """根据意图直接调 API，返回真实数据文本，注入 Agent 上下文"""
+    import httpx as _httpx
+    try:
+        if intent == "order_query":
+            async with _httpx.AsyncClient() as c:
+                r = await c.get(f"http://localhost:8000/api/orders",
+                    params={"page_size": 10},
+                    headers={"Authorization": f"Bearer {token}"})
+                if r.status_code == 200:
+                    items = r.json()["data"]["items"]
+                    if not items:
+                        return None  # 确实无订单，不告诉Agent
+                    lines = ["【系统预查询：你的订单】"]
+                    for o in items:
+                        lines.append(f"- 订单号:{o['order_no']} 状态:{o['status']} 金额:¥{o['pay_amount']} 收件人:{o['receiver_name']}")
+                    return "\n".join(lines)
+
+        elif intent == "product_query":
+            async with _httpx.AsyncClient() as c:
+                r = await c.get(f"http://localhost:8000/api/products",
+                    params={"keyword": query, "page_size": 5})
+                if r.status_code == 200:
+                    items = r.json()["data"]["items"]
+                    if not items:
+                        return None
+                    lines = ["【系统预查询：商品搜索结果】"]
+                    for p in items:
+                        lines.append(f"- ID:{p['id']} {p['title']} ¥{p['min_price']}-¥{p['max_price']} 售{p['sales_count']}")
+                    return "\n".join(lines)
+
+        elif intent == "faq":
+            from app.rag.retriever import hybrid_search
+            results = await hybrid_search(db, query, top_k=3)
+            if results:
+                return "【系统预查询：知识库】\n" + "\n".join(
+                    f"- {r['content'][:300]}" for r in results
+                )
+    except Exception as e:
+        print(f"[Agent] 预查询失败: {e}")
+    return None
+
+
 # ====== Agent Runtime Loop (SSE) ======
 
 @router.post("/sessions/{session_id}/messages")
@@ -192,36 +237,36 @@ async def send_message(
         if m.role == "user":
             history_messages.append(HumanMessage(content=m.content))
         elif m.role == "assistant":
+            # 过滤有毒假回复（tools=[] 的 assistant 消息）
+            if m.agent_name == "faq_agent" and "查" in (m.content or ""):
+                continue  # 跳过编造的假查询结果
             history_messages.append(AIMessage(content=m.content))
 
     # 内部 Token（Agent 调 API 用）
     internal_token = create_access_token(user.id)
 
-    # 关键词意图匹配 → 注入路由提示给 Agent
-    from app.agents.intent_patterns import quick_match
-    intent_hint, conf = quick_match(content)
-
-    # B. LLM 兜底分类（关键词未命中或置信度低时）
-    if not intent_hint or conf < 0.3:
+    # === 意图分类 + 强制预调工具（简化方案）===
+    # 用 LLM 轻量分类 → 命中后直接预执行工具 → 把真实数据注入 Agent 上下文
+    pre_fetch_result: str | None = None
+    try:
         from app.core.llm import chat_complete
-        try:
-            cls_result = await chat_complete(
-                messages=[{"role": "user", "content": f"分类用户意图，只回复一个词（order_query / product_query / after_sales / faq）：\n\n{content}"}],
-                max_tokens=10,
-            )
-            tag = cls_result["content"].strip()
-            if tag in ("order_query", "product_query", "after_sales", "faq"):
-                intent_hint = tag
-                print(f"[Agent] LLM 兜底分类: {tag} ← \"{content[:50]}\"")
-        except Exception:
-            pass  # LLM 挂了也不影响，intent_hint 保持 None
+        cls_result = await chat_complete(
+            messages=[{"role": "user", "content": f"分类用户意图，只回复一个词（order_query / product_query / faq / none）：\n\n{content}"}],
+            max_tokens=10,
+        )
+        tag = cls_result["content"].strip()
+        if tag in ("order_query", "product_query", "faq"):
+            pre_fetch_result = await _force_call_tool(tag, db, user.id, internal_token, content)
+            if pre_fetch_result:
+                print(f"[Agent] 预查询: {tag} → {len(pre_fetch_result)} 字")
+    except Exception:
+        pass  # LLM 挂了也不影响
 
-    # 构建 Agent（注入当前浏览上下文 + 路由提示）
+    # 构建 Agent
     agent = await build_chat_agent(
         db, user.id, internal_token,
         context_product_id=context_product_id,
         context_order_id=context_order_id,
-        intent_hint=intent_hint,
     )
 
     # 收集流式结果
@@ -246,9 +291,14 @@ async def send_message(
         # 思考中
         yield f"event: thinking\ndata: {json.dumps({'stage': 'thinking', 'message': 'AI 正在思考...'})}\n\n"
 
+        # 拼接预查询结果到 Agent 上下文
+        agent_messages = [*history_messages]
+        if pre_fetch_result:
+            agent_messages.append(AIMessage(content=pre_fetch_result))
+
         try:
             async for event in agent.astream_events(
-                {"messages": [*history_messages]},
+                {"messages": agent_messages},
                 version="v2",
             ):
                 kind = event["event"]
