@@ -207,6 +207,30 @@ async def reindex_document(
     return APIResponse(data=result, message=f"已生成 {result['chunk_count']} 个分块")
 
 
+@router.get("/knowledge/documents")
+async def list_knowledge_docs(
+    keyword: str = Query(""),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    """知识文档列表"""
+    items, total = await admin_service.list_knowledge_docs(db, keyword, page, page_size)
+    return APIResponse(data={"items": items, "total": total, "page": page, "page_size": page_size})
+
+
+@router.get("/knowledge/documents/{doc_id}")
+async def get_knowledge_doc(
+    doc_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    """文档详情（含分块列表）"""
+    detail = await admin_service.get_knowledge_doc_detail(db, doc_id)
+    return APIResponse(data=detail)
+
+
 # ---- Upload ----
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 

@@ -3,6 +3,8 @@
 - async engine: FastAPI 异步接口用（asyncpg）
 - sync engine: Alembic 迁移用（psycopg2）
 """
+from collections.abc import AsyncGenerator
+
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -29,7 +31,7 @@ class Base(DeclarativeBase):
     pass
 
 
-async def get_db() -> AsyncSession:
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """FastAPI 依赖注入：获取异步数据库会话"""
     async with AsyncSessionLocal() as session:
         try:

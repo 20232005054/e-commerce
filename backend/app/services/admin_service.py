@@ -437,3 +437,63 @@ async def reindex_document(db: AsyncSession, doc_id: int) -> dict:
     await db.flush()
 
     return {"chunk_count": len(texts), "status": doc.status}
+
+
+async def list_knowledge_docs(db: AsyncSession, keyword: str = "",
+                              page: int = 1, page_size: int = 20) -> tuple[list, int]:
+    """列出知识文档（分页+搜索）"""
+    conditions = [KnowledgeDocument.deleted_at.is_(None)]
+    if keyword:
+        conditions.append(KnowledgeDocument.title.ilike(f"%{keyword}%"))
+
+    total_r = await db.execute(
+        select(func.count()).select_from(KnowledgeDocument).where(*conditions)
+    )
+    total = total_r.scalar() or 0
+
+    offset = (page - 1) * page_size
+    result = await db.execute(
+        select(KnowledgeDocument).where(*conditions)
+        .order_by(KnowledgeDocument.updated_at.desc())
+        .offset(offset).limit(page_size)
+    )
+    docs = result.scalars().all()
+
+    items = [{
+        "id": d.id, "title": d.title, "source_type": d.source_type,
+        "status": d.status, "chunk_count": d.chunk_count,
+        "category_id": d.category_id,
+        "created_at": str(d.created_at),
+        "updated_at": str(d.updated_at),
+    } for d in docs]
+
+    return items, total
+
+
+async def get_knowledge_doc_detail(db: AsyncSession, doc_id: int) -> dict:
+    """获取单篇文档详情（含内容）"""
+    result = await db.execute(
+        select(KnowledgeDocument).where(
+            KnowledgeDocument.id == doc_id,
+            KnowledgeDocument.deleted_at.is_(None),
+        )
+    )
+    doc = result.scalar_one_or_none()
+    if not doc:
+        raise NotFound("文档不存在")
+
+    # get chunks
+    chunks_r = await db.execute(
+        select(KnowledgeChunk).where(KnowledgeChunk.document_id == doc_id)
+        .order_by(KnowledgeChunk.chunk_index)
+    )
+    chunks = [{"id": c.id, "index": c.chunk_index, "content": c.content[:200], "tokens": c.token_count} for c in chunks_r.scalars().all()]
+
+    return {
+        "id": doc.id, "title": doc.title, "content": doc.content,
+        "source_type": doc.source_type, "status": doc.status,
+        "chunk_count": doc.chunk_count, "category_id": doc.category_id,
+        "created_at": str(doc.created_at),
+        "updated_at": str(doc.updated_at),
+        "chunks": chunks,
+    }
