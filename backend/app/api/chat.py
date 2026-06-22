@@ -101,6 +101,9 @@ async def delete_session(
     msgs = await db.execute(select(ChatMessage).where(ChatMessage.session_id == session_id))
     for m in msgs.scalars().all():
         await db.delete(m)
+    logs = await db.execute(select(AgentExecutionLog).where(AgentExecutionLog.session_id == session_id))
+    for l in logs.scalars().all():
+        await db.delete(l)
     await db.delete(session)
     await db.flush()
     return APIResponse(message="已删除")
