@@ -60,8 +60,21 @@ async def list_products(db: AsyncSession, q: ProductQuery) -> tuple[list[Product
             Product.title.ilike(f"%{q.keyword}%")
         )
     if q.category:
-        # 通过 category slug 查找（需 join categories 或用子查询）
-        conditions.append(Product.category_name.ilike(f"%{q.category}%"))
+        # 通过 slug 查分类 → 用 category_id 匹配（含子分类）
+        cat_r = await db.execute(
+            select(Category).where(Category.slug == q.category, Category.deleted_at.is_(None))
+        )
+        cat = cat_r.scalar_one_or_none()
+        if cat:
+            # 获取该分类及其所有子分类的 ID
+            sub_ids_r = await db.execute(
+                select(Category.id).where(
+                    Category.deleted_at.is_(None),
+                    Category.path.like(f"{cat.path}%"),
+                )
+            )
+            cat_ids = [cat.id] + [row[0] for row in sub_ids_r.all()]
+            conditions.append(Product.category_id.in_(cat_ids))
     if q.brand_id:
         conditions.append(Product.brand_id == q.brand_id)
     if q.min_price is not None:
