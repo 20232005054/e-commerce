@@ -102,9 +102,15 @@ async def create_order(db: AsyncSession, user_id: int, address_id: int,
         expire_at=expire_at,
     ))
 
-    # 9. 清除已结算的购物车项
+    # 9. 清除已结算的购物车项 + Redis 缓存
     for item in cart_items:
         await db.delete(item)
+    try:
+        from app.core.redis import get_redis
+        r = await get_redis()
+        await r.delete(f"cart:user:{user_id}")
+    except Exception:
+        pass
 
     await db.flush()
 

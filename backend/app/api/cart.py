@@ -22,19 +22,15 @@ async def list_cart(
 
     result = []
     for item in items:
-        d = {
-            "id": item.id, "sku_id": item.sku_id, "product_id": item.product_id,
-            "product_title": item.product_title, "product_image": item.product_image,
-            "sku_spec": item.sku_spec, "price": item.price,
-            "quantity": item.quantity, "is_selected": item.is_selected,
-            "stock": stocks.get(item.sku_id, 0),
-        }
-        result.append(d)
+        result.append({
+            **item,
+            "stock": stocks.get(item["sku_id"], 0),
+        })
 
     selected_amount = await cart_service.get_selected_amount(db, user.id)
     return APIResponse(data={
         "items": result,
-        "total_count": sum(i.quantity for i in items),
+        "total_count": sum(i["quantity"] for i in items),
         "selected_amount": selected_amount,
     })
 

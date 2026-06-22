@@ -18,6 +18,9 @@ async def get_redis() -> aioredis.Redis:
             port=settings.REDIS_PORT,
             db=settings.REDIS_DB,
             decode_responses=True,
+            protocol=2,                # 兼容旧版 Redis (< 6.0)
+            socket_connect_timeout=3,
+            health_check_interval=0,   # 禁用健康检查避免后台连接
         )
     return _redis_pool
 
