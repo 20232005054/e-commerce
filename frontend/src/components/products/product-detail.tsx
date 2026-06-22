@@ -90,9 +90,10 @@ export function ProductDetailInner({ productId }: { productId: number }) {
 
   // 评价表单
   const [showReviewForm, setShowReviewForm] = useState(false);
-  const [reviewForm, setReviewForm] = useState({ order_id: 0, sku_id: 0, rating: 5, content: "", images: "", is_anonymous: false });
+  const [reviewForm, setReviewForm] = useState({ order_id: 0, sku_id: 0, rating: 5, content: "", images: [] as string[], is_anonymous: false });
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewMsg, setReviewMsg] = useState("");
+  const [uploadingReviewImg, setUploadingReviewImg] = useState(false);
 
   useEffect(() => {
     fetchProduct();
@@ -115,7 +116,6 @@ export function ProductDetailInner({ productId }: { productId: number }) {
   async function submitReview() {
     if (!selectedSku) { setReviewMsg("请先选择要评价的规格"); return; }
     setSubmittingReview(true); setReviewMsg("");
-    const images = reviewForm.images ? reviewForm.images.split(",").map(s => s.trim()).filter(Boolean) : [];
     const res = await apiFetch(`/products/${productId}/reviews`, {
       method: "POST",
       body: JSON.stringify({
@@ -123,7 +123,7 @@ export function ProductDetailInner({ productId }: { productId: number }) {
         sku_id: selectedSku.id,
         rating: reviewForm.rating,
         content: reviewForm.content,
-        images,
+        images: reviewForm.images,
         is_anonymous: reviewForm.is_anonymous,
       }),
     });
@@ -517,9 +517,42 @@ export function ProductDetailInner({ productId }: { productId: number }) {
                     className="w-full border rounded-md p-2 text-sm min-h-[80px]" placeholder="写下您的使用感受..." />
                 </div>
                 <div>
-                  <label className="text-xs mb-1 block">图片URL（选填，逗号分隔）</label>
-                  <Input value={reviewForm.images || ""} onChange={e => setReviewForm({ ...reviewForm, images: e.target.value })}
-                    placeholder="https://img1.jpg, https://img2.jpg" className="text-xs" />
+                  <label className="text-xs mb-1 block">图片（选填）</label>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {reviewForm.images.map((url, i) => (
+                      <div key={i} className="relative w-16 h-16 rounded overflow-hidden border">
+                        <img src={imgUrl(url)} alt="" className="w-full h-full object-cover" />
+                        <button className="absolute top-0 right-0 bg-red-500 text-white text-xs w-4 h-4 flex items-center justify-center rounded-full"
+                          onClick={() => {
+                            const arr = [...reviewForm.images]; arr.splice(i, 1); setReviewForm({ ...reviewForm, images: arr });
+                          }}>x</button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <Input value={reviewForm.images[reviewForm.images.length - 1] || ""} onChange={e => {
+                      if (e.target.value && reviewForm.images.length > 0 && reviewForm.images[reviewForm.images.length - 1] === "") {
+                        const arr = [...reviewForm.images]; arr[arr.length - 1] = e.target.value; setReviewForm({ ...reviewForm, images: arr });
+                      }
+                    }} placeholder="或粘贴图片URL" className="text-xs flex-1" />
+                    <input type="file" accept="image/*" className="hidden" id="review-img-upload"
+                      onChange={async e => {
+                        const f = e.target.files?.[0]; if (!f) return;
+                        setUploadingReviewImg(true);
+                        const fd = new FormData(); fd.append("file", f);
+                        const token = typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
+                        const resp = await fetch((process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api") + "/admin/upload/image", {
+                          method: "POST", headers: token ? { Authorization: "Bearer " + token } : {}, body: fd,
+                        });
+                        const d = await resp.json();
+                        if (d.code === 0) setReviewForm({ ...reviewForm, images: [...reviewForm.images, d.data.url] });
+                        setUploadingReviewImg(false);
+                      }} />
+                    <Button variant="outline" size="sm" disabled={uploadingReviewImg}
+                      onClick={() => document.getElementById("review-img-upload")?.click()}>
+                      {uploadingReviewImg ? "..." : "上传"}
+                    </Button>
+                  </div>
                 </div>
                 <label className="flex items-center gap-2 text-xs cursor-pointer">
                   <input type="checkbox" checked={reviewForm.is_anonymous}
