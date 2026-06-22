@@ -146,8 +146,8 @@ async def transfer_session(
 
 # ====== 强制预调工具 ======
 
-async def _force_call_tool(intent: str, db: AsyncSession, user_id: int, token: str, query: str) -> str | None:
-    """根据意图直接调 API，返回真实数据文本，注入 Agent 上下文"""
+async def _force_call_tool(intent: str, db: AsyncSession, user_id: int, token: str, keyword: str) -> str | None:
+    """根据意图直接调 API，keyword 是 LLM 提取的纯净搜索词"""
     import httpx as _httpx
     try:
         if intent == "order_query":
@@ -165,21 +165,29 @@ async def _force_call_tool(intent: str, db: AsyncSession, user_id: int, token: s
                     return "\n".join(lines)
 
         elif intent == "product_query":
+            # keyword 已是 LLM 提取的纯净搜索词（如 iPhone 16 Pro Max）
             async with _httpx.AsyncClient() as c:
                 r = await c.get(f"http://localhost:8000/api/products",
-                    params={"keyword": query, "page_size": 5})
+                    params={"keyword": keyword, "page_size": 5})
                 if r.status_code == 200:
                     items = r.json()["data"]["items"]
                     if not items:
+                        # 放宽：只用前几个词
+                        words = keyword.split()[:3]
+                        r = await c.get(f"http://localhost:8000/api/products",
+                            params={"keyword": " ".join(words), "page_size": 5})
+                        if r.status_code == 200:
+                            items = r.json()["data"]["items"]
+                    if not items:
                         return None
-                    lines = ["【系统预查询：商品搜索结果】"]
+                    lines = ["【系统预查询：商品搜索结果，请基于以下数据回答，只回答商品相关问题。】"]
                     for p in items:
                         lines.append(f"- ID:{p['id']} {p['title']} ¥{p['min_price']}-¥{p['max_price']} 售{p['sales_count']}")
                     return "\n".join(lines)
 
         elif intent == "faq":
             from app.rag.retriever import hybrid_search
-            results = await hybrid_search(db, query, top_k=3)
+            results = await hybrid_search(db, keyword, top_k=3)
             if results:
                 return "【系统预查询：知识库】\n" + "\n".join(
                     f"- {r['content'][:300]}" for r in results
@@ -245,20 +253,31 @@ async def send_message(
     # 内部 Token（Agent 调 API 用）
     internal_token = create_access_token(user.id)
 
-    # === 意图分类 + 强制预调工具（简化方案）===
-    # 用 LLM 轻量分类 → 命中后直接预执行工具 → 把真实数据注入 Agent 上下文
+    # === 意图分类 + 关键词提取 + 强制预调工具 ===
+    # LLM 一次性输出: intent | keyword
+    # 如: "product_query | iPhone 16 Pro Max" → keyword 直接用于搜索
     pre_fetch_result: str | None = None
     try:
         from app.core.llm import chat_complete
         cls_result = await chat_complete(
-            messages=[{"role": "user", "content": f"分类用户意图，只回复一个词（order_query / product_query / faq / none）：\n\n{content}"}],
-            max_tokens=10,
+            messages=[{"role": "user", "content": f"""分析用户意图并提取搜索关键词。
+回复格式: INTENT | KEYWORD
+INTENT 可选: order_query / product_query / faq / none
+KEYWORD: product_query提取商品名/品牌/型号(如iPhone 16 Pro Max)，faq提取问题主题(如退货)，order_query填-。
+示例:
+"帮我查订单" → order_query | -
+"iPhone 16 Pro Max 多少钱" → product_query | iPhone 16 Pro Max
+"如何退货" → faq | 退货
+用户消息: {content}"""}],
+            max_tokens=30,
         )
-        tag = cls_result["content"].strip()
+        parts = cls_result["content"].strip().split("|", 1)
+        tag = parts[0].strip() if parts else ""
+        keyword = parts[1].strip() if len(parts) > 1 else content
         if tag in ("order_query", "product_query", "faq"):
-            pre_fetch_result = await _force_call_tool(tag, db, user.id, internal_token, content)
+            pre_fetch_result = await _force_call_tool(tag, db, user.id, internal_token, keyword)
             if pre_fetch_result:
-                print(f"[Agent] 预查询: {tag} → {len(pre_fetch_result)} 字")
+                print(f"[Agent] 预查询: {tag} keyword={keyword[:40]} → {len(pre_fetch_result)} 字")
     except Exception:
         pass  # LLM 挂了也不影响
 
