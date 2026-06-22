@@ -62,7 +62,6 @@ export function ProductDetailInner({ productId }: { productId: number }) {
   const [cartMessage, setCartMessage] = useState("");
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [ratingStats, setRatingStats] = useState<any>(null);
-
   const fetchProduct = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -92,6 +91,17 @@ export function ProductDetailInner({ productId }: { productId: number }) {
     fetchProduct();
     fetchReviews();
   }, [fetchProduct, fetchReviews]);
+
+  // 自动轮播：每 5 秒切换到下一张图片
+  useEffect(() => {
+    const images = product?.images || [];
+    const totalImages = (product?.main_image ? 1 : 0) + images.length;
+    if (totalImages <= 1) return;
+    const timer = setInterval(() => {
+      setSelectedImage(i => (i + 1) % totalImages);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [product?.main_image, product?.images]);
 
   async function handleAddToCart() {
     if (!selectedSku) return;

@@ -97,7 +97,7 @@ export function MainNav() {
             <div className="flex items-center gap-2">
               {isAdmin && <Link href="/admin"><Button variant="outline" size="sm" className="text-xs">管理后台</Button></Link>}
               <Link href="/profile" className="flex items-center gap-2 text-sm hover:text-primary transition-colors">
-                <div className="w-7 h-7 rounded-full bg-accent overflow-hidden">
+                <div className="w-10 h-10 rounded-full bg-accent overflow-hidden">
                   {user.avatar_url ? (
                     <img src={imgUrl(user.avatar_url)} alt="" className="w-full h-full object-cover" />
                   ) : (
