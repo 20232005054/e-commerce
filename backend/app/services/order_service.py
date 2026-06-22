@@ -213,10 +213,12 @@ async def receive_order(db: AsyncSession, user_id: int, order_id: int) -> None:
     if order.status != "shipped":
         raise NotFound("只能确认已发货的订单")
 
-    order.status = "received"
-    order.received_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    order.status = "completed"
+    order.received_at = now
+    order.completed_at = now
     db.add(order)
-    db.add(OrderStatusLog(order_id=order.id, from_status="shipped", to_status="received", operator="user"))
+    db.add(OrderStatusLog(order_id=order.id, from_status="shipped", to_status="completed", operator="user"))
     await db.flush()
 
 
