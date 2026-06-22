@@ -165,6 +165,18 @@ async def refund_order(
     return APIResponse(data=result, message="已退款")
 
 
+@router.put("/orders/{order_id}/complete-return")
+async def complete_return_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    """管理员确认退货 — returning → returned + 恢复库存 + 退款"""
+    from app.services import order_service
+    await order_service.complete_return(db, order_id)
+    return APIResponse(message="已确认退货，库存已恢复")
+
+
 # ---- Knowledge ----
 @router.post("/knowledge/documents")
 async def create_knowledge_doc(

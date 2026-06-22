@@ -92,3 +92,14 @@ async def receive_order(
 ):
     await order_service.receive_order(db, user.id, order_id)
     return APIResponse(message="已确认收货")
+
+
+@router.put("/{order_id}/return")
+async def return_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """用户申请退货"""
+    await order_service.return_order(db, user.id, order_id)
+    return APIResponse(message="已提交退货申请，等待处理")

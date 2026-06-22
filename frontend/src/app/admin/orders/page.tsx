@@ -8,10 +8,11 @@ import { apiFetch } from "@/lib/api";
 
 const STATUS_LABELS: Record<string, string> = {
   pending_pay: "待付款", paid: "已付款", shipped: "已发货",
-  received: "已收货", completed: "已完成", cancelled: "已取消", refunded: "已退款",
+  received: "已收货", completed: "已完成", returning: "退货中",
+  returned: "已退货", cancelled: "已取消", refunded: "已退款",
 };
 
-const FILTERS = ["", "pending_pay", "paid", "shipped", "received", "completed", "cancelled", "refunded"];
+const FILTERS = ["", "pending_pay", "paid", "shipped", "completed", "returning", "returned", "cancelled", "refunded"];
 
 export default function AdminOrders() {
   const [orders, setOrders] = useState<any[]>([]);
@@ -88,6 +89,13 @@ export default function AdminOrders() {
               {(o.status === "paid" || o.status === "shipped") && (
                 <Button size="sm" variant="outline" className="text-red-500"
                   onClick={() => refundOrder(o.id)}>退款</Button>
+              )}
+              {o.status === "returning" && (
+                <Button size="sm" variant="default"
+                  onClick={async () => {
+                    await apiFetch(`/admin/orders/${o.id}/complete-return`, { method: "PUT" });
+                    fetchOrders();
+                  }}>确认退货</Button>
               )}
             </div>
           </div>

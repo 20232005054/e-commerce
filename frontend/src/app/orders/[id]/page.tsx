@@ -35,6 +35,8 @@ const STATUS_MAP: Record<string, { label: string; variant: "default" | "secondar
   shipped: { label: "已发货", variant: "default", color: "text-blue-500" },
   received: { label: "已收货", variant: "outline", color: "text-green-500" },
   completed: { label: "已完成", variant: "outline", color: "text-green-500" },
+  returning: { label: "退货中", variant: "secondary", color: "text-orange-500" },
+  returned: { label: "已退货", variant: "outline", color: "text-gray-500" },
   cancelled: { label: "已取消", variant: "destructive", color: "text-gray-500" },
   refunded: { label: "已退款", variant: "destructive", color: "text-gray-500" },
 };
@@ -266,10 +268,28 @@ export default function OrderDetailPage() {
             确认收货
           </Button>
         )}
-        {["paid", "received", "completed"].includes(order.status) && (
+        {order.status === "completed" && (
+          <>
+            <Button size="lg" variant="outline" className="flex-1 text-orange-500" onClick={async () => {
+              if (!confirm("确定申请退货？")) return;
+              const res = await apiFetch(`/orders/${order.id}/return`, { method: "PUT" });
+              if (res.code === 0) fetchOrder();
+              else alert(res.message);
+            }}>
+              申请退货
+            </Button>
+            <Link href={`/chat?order_id=${order.id}`} className="flex-1">
+              <Button variant="outline" className="w-full">联系客服</Button>
+            </Link>
+          </>
+        )}
+        {["paid", "shipped"].includes(order.status) && (
           <Link href={`/chat?order_id=${order.id}`} className="flex-1">
             <Button variant="outline" className="w-full">联系客服</Button>
           </Link>
+        )}
+        {order.status === "returning" && (
+          <p className="text-sm text-orange-500">退货处理中，请耐心等待</p>
         )}
       </div>
 

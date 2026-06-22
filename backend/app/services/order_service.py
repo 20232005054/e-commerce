@@ -222,6 +222,53 @@ async def receive_order(db: AsyncSession, user_id: int, order_id: int) -> None:
     await db.flush()
 
 
+async def return_order(db: AsyncSession, user_id: int, order_id: int) -> None:
+    """用户申请退货 — completed/paid/shipped → returning"""
+    order = await _get_order(db, order_id, user_id)
+    if order.status not in ("completed", "paid", "shipped"):
+        raise NotFound("当前状态不支持申请退货")
+
+    from_status = order.status
+    order.status = "returning"
+    db.add(order)
+    db.add(OrderStatusLog(order_id=order.id, from_status=from_status, to_status="returning", operator="user"))
+    await db.flush()
+
+
+async def complete_return(db: AsyncSession, order_id: int) -> None:
+    """管理员确认退货 — returning → returned + 恢复库存 + 退款"""
+    order_result = await db.execute(
+        select(Order).where(Order.id == order_id, Order.deleted_at.is_(None))
+    )
+    order = order_result.scalar_one_or_none()
+    if not order:
+        raise NotFound("订单不存在")
+    if order.status != "returning":
+        raise NotFound("只能确认退货中的订单")
+
+    order.status = "returned"
+    db.add(order)
+
+    # 恢复库存
+    items_result = await db.execute(select(OrderItem).where(OrderItem.order_id == order_id))
+    for item in items_result.scalars().all():
+        sku_r = await db.execute(select(ProductSku).where(ProductSku.id == item.sku_id))
+        sku = sku_r.scalar_one_or_none()
+        if sku:
+            sku.stock += item.quantity
+            db.add(sku)
+
+    # 更新支付为退款
+    pay_r = await db.execute(select(Payment).where(Payment.order_id == order_id))
+    payment = pay_r.scalar_one_or_none()
+    if payment:
+        payment.status = "refunded"
+        db.add(payment)
+
+    db.add(OrderStatusLog(order_id=order.id, from_status="returning", to_status="returned", operator="admin"))
+    await db.flush()
+
+
 # ---- 内部工具 ----
 async def _get_address(db: AsyncSession, addr_id: int, user_id: int) -> UserAddress:
     result = await db.execute(
