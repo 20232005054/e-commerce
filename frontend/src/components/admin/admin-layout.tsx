@@ -9,6 +9,7 @@ const NAV = [
   { label: "分类管理", href: "/admin/categories" },
   { label: "品牌管理", href: "/admin/brands" },
   { label: "订单管理", href: "/admin/orders" },
+  { label: "转人工待处理", href: "/admin/chat-transferred" },
   { label: "知识库", href: "/admin/knowledge" },
 ];
 

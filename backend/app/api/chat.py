@@ -106,6 +106,41 @@ async def delete_session(
     return APIResponse(message="已删除")
 
 
+# ====== 转人工 ======
+
+@router.post("/sessions/{session_id}/transfer")
+async def transfer_session(
+    session_id: str,
+    reason: str = Query(""),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """用户请求转人工"""
+    result = await db.execute(
+        select(ChatSession).where(ChatSession.id == session_id,
+                                   ChatSession.user_id == user.id)
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        return APIResponse(code=40400, message="会话不存在")
+    if session.status == "transferred":
+        return APIResponse(code=40900, message="已转人工，请等待处理")
+
+    session.status = "transferred"
+    db.add(session)
+
+    # 写一条系统消息记录转人工原因
+    system_msg = ChatMessage(
+        session_id=session_id, role="system",
+        content=reason or "用户请求转接人工客服",
+    )
+    db.add(system_msg)
+    await db.flush()
+    await db.commit()
+
+    return APIResponse(message="已转接人工客服，请描述您的问题，我们会尽快处理")
+
+
 # ====== Agent Runtime Loop (SSE) ======
 
 @router.post("/sessions/{session_id}/messages")

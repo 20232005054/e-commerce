@@ -98,6 +98,14 @@ export default function ChatPage() {
     setSending(false); setAgentStatus(""); fetchSessions();
   }
 
+  async function transferSession() {
+    if (!activeSid) return;
+    const reason = prompt("请简要描述您的问题，客服将尽快回复：");
+    await apiFetch(`/chat/sessions/${activeSid}/transfer?reason=${encodeURIComponent(reason || "")}`, { method: "POST" });
+    // Add a system message to the chat
+    setMessages(prev => [...prev, { role: "system", content: "已转接人工客服，请描述您的问题，我们会尽快回复您。" }]);
+  }
+
   const quickQs = ["我的订单什么时候发货？", "推荐一款手机", "如何退货？", "有什么优惠活动？"];
 
   return (
@@ -158,6 +166,14 @@ export default function ChatPage() {
           )}
         </div>
         <div className="border-t p-3">
+          {activeSid && (
+            <div className="flex justify-end max-w-2xl mx-auto mb-2">
+              <button onClick={transferSession}
+                className="text-xs text-muted-foreground hover:text-red-500 transition-colors">
+                转人工客服
+              </button>
+            </div>
+          )}
           <div className="flex gap-2 max-w-2xl mx-auto">
             <Input value={input} onChange={e => setInput(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}

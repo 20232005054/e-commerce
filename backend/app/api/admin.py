@@ -3,10 +3,12 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, UploadFile, File
+from sqlalchemy import func as _func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_admin_user
+from app.models.chat import ChatMessage, ChatSession
 from app.models.user import User
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "uploads"
@@ -263,3 +265,71 @@ async def upload_knowledge_doc(
         "title": doc.title,
         "char_count": len(content),
     }, message="上传成功，请调用 reindex 生成向量")
+
+
+# ---- 转人工会话 ----
+
+@router.get("/chat/transferred")
+async def list_transferred_sessions(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    """管理员查看所有转人工会话"""
+    # 总数
+    cnt_r = await db.execute(
+        select(_func.count()).select_from(ChatSession).where(
+            ChatSession.status == "transferred"
+        )
+    )
+    total = cnt_r.scalar() or 0
+
+    # 分页
+    offset = (page - 1) * page_size
+    result = await db.execute(
+        select(ChatSession).where(ChatSession.status == "transferred")
+        .order_by(ChatSession.updated_at.desc())
+        .offset(offset).limit(page_size)
+    )
+    sessions = result.scalars().all()
+
+    return APIResponse(data={
+        "items": [{
+            "id": str(s.id), "user_id": s.user_id, "title": s.title,
+            "message_count": s.message_count, "created_at": str(s.created_at),
+            "updated_at": str(s.updated_at),
+        } for s in sessions],
+        "total": total, "page": page, "page_size": page_size,
+    })
+
+
+@router.get("/chat/sessions/{session_id}")
+async def admin_view_session(
+    session_id: str,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_admin_user),
+):
+    """管理员查看转人工会话的完整对话历史"""
+    result = await db.execute(
+        select(ChatSession).where(ChatSession.id == session_id)
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        return APIResponse(code=40400, message="会话不存在")
+
+    msgs_result = await db.execute(
+        select(ChatMessage).where(ChatMessage.session_id == session_id)
+        .order_by(ChatMessage.created_at)
+    )
+    messages = msgs_result.scalars().all()
+
+    return APIResponse(data={
+        "id": str(session.id), "user_id": session.user_id,
+        "title": session.title, "status": session.status,
+        "messages": [{
+            "id": m.id, "role": m.role, "content": m.content,
+            "agent_name": m.agent_name, "intent": m.intent,
+            "created_at": str(m.created_at),
+        } for m in messages],
+    })
